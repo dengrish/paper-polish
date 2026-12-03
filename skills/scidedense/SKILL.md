@@ -1,0 +1,158 @@
+---
+name: scidedense
+description: >-
+  Losslessly de-densifies data-heavy scientific manuscripts (especially Results
+  sections) to top-journal readability (Nature / Science / Cell cadence) without
+  losing any claim, control, mechanism, or statistic. Relocates secondary
+  parenthetical numbers, replicate breakdowns, and auxiliary metrics into a
+  structured Supplementary Note and verifies 100% numeric conservation via a
+  programmatic token diff. Use as a complement to /sciwrite and /humanizer when
+  a draft is clean at the sentence level but still reads like a wall of
+  parenthetical statistics or exceeds journal word budgets.
+---
+
+# Lossless Scientific De-Densification
+
+## Purpose
+
+Redistribute statistical density across Main Text, Supplementary Notes/Tables,
+Methods, and Figure Legends so a data-heavy manuscript reads at *Nature* /
+*Science* / *Cell* cadence while guaranteeing **zero loss of scientific claims,
+Reviewer #2 controls, or numbers**.
+
+Use this skill alongside `/sciwrite` (sentence mechanics, active verbs,
+terminology consistency) and `/humanizer` (AI cadence, dashes, staging). Neither
+of those skills moves statistics out of paragraphs; `scidedense` handles that
+editorial information-architecture pass and verifies conservation
+programmatically.
+
+## Hard Invariants
+
+1. **Zero dropped claims or controls.** Every finding, negative control,
+   sensitivity check, limitation, and honest null remains stated in Main Text,
+   even when its secondary statistics relocate to the Supplement.
+2. **100% numeric conservation.** Every non-redundant number lifted from Main
+   Text must already live in a cited Supplementary Table / Methods section or be
+   written into a structured Supplementary Note (e.g. `Supplementary Note N:
+   Extended Statistics`), verified by [scripts/audit_numbers.py](./scripts/audit_numbers.py).
+3. **Preserve voice, spelling, acronyms, and citations.** Do not re-introduce
+   em-dashes, AI staging phrases (`Strikingly`, `not X but Y`, one-line
+   closers), passive clutter, or >60-word body sentences. Keep UK/US spelling
+   variety intact. When relocating a parenthetical that introduces an acronym's
+   **first expansion** (e.g. `(95% confidence interval [CI])`), move that
+   expansion onto the first remaining occurrence of the acronym in Main Text.
+   When relocating a clause carrying a **numbered inline citation**, keep the
+   citation attached to the remaining Main Text sentence so `[1..N]`
+   first-appearance order stays unbroken.
+4. **Idempotency (zero over-trimming on repeated runs).** De-densification is
+   driven by **absolute density triggers**, never a mandatory percentage cut.
+   Never relocate a Rule-1 Keep statistic (primary effect size, primary
+   *P*-value/CI, anchor denominator, direct contrast pair, or null/falsification
+   count) just to shorten text further. If a paragraph—or the entire draft—has
+   no Rule-2 bloat and meets the absolute density targets below, **leave it
+   untouched**; returning zero edits on an already-lean manuscript is a success.
+
+## Triage Rules: Keep vs. Relocate vs. Drop
+
+Evaluate each parenthetical block and numeric expression in Main Text in order:
+
+### 1. KEEP in Main Text
+- **Primary effect size + primary *P*-value (or 95% CI)** for each headline
+  claim.
+- **Anchor denominators** establishing scale once per section (total samples,
+  clusters, studies, or cohorts).
+- **Direct contrast pairs** showing direction and magnitude (e.g. `64.2% versus
+  41.8%`, `18 of 20 versus 5 of 20`).
+- **Falsification and null counts** bounding a claim (e.g. `0 of 12`, `0 / 15
+  controls`, `*P* = 0.41`).
+- **One explicit pointer** per de-densified paragraph to the exact Supplementary
+  Note or Table holding its relocated numbers.
+
+### 2. RELOCATE to Supplementary Note (or Table / Methods)
+- **Parallel replicate datasets** once the primary dataset is quantified: keep
+  the replication statement in Main Text ("replicating across Cohort B and
+  Cohort C"), move the replicate point estimates and *P*-values.
+- **Secondary metrics for the same test**: keep headline *R*² and primary
+  *P*-value in Main Text; relocate worst jackknife *P*, auxiliary sub-metric
+  slopes, or alternate-threshold splits.
+- **Sub-group sample sizes (`n = ...`)** when the parent denominator is already
+  stated and the sub-count is not needed to judge statistical power.
+- **Intermediate pipeline/QC thresholds** (e.g. probability cutoffs, identity
+  bin widths, minimum-sample filters) -> Methods or Supplementary Note.
+- **Stacked *P*-values inside one sentence**: keep 1–2 primary *P*-values per
+  sentence (preferring omnibus/interaction *P*); relocate per-subgroup
+  *P*-values.
+
+### 3. DROP ONLY IF Purely Redundant
+- **Arithmetic duplicates** implied by adjacent figures in the same clause
+  (e.g. `16 of 20 (80.0%)` -> `16 of 20`; `4 of 5 (80%)` -> `4 of 5`;
+  `15–20% versus 85–90% (+70 points)` -> drop the redundant difference).
+- **Same-file duplicates** already stated in the immediately preceding sentence,
+  a cited figure legend, or Methods in the same document.
+
+## Absolute Density Triggers & Stopping Rules (Main Text Results)
+
+Only edit a paragraph when it hits at least one concrete trigger below (or when
+the manuscript exceeds an explicit journal word budget):
+- **Parenthetical pile-up:** a sentence has **≥ 3 parenthetical blocks** (or
+  nested `[...]` inside `(...)` beyond a first acronym/CI definition), or a
+  section averages **> 1.85 parentheticals per sentence**.
+- **Stacked *P*-values:** a sentence carries **≥ 3 *P*-values** or parallel
+  replicate statistics that belong in the Supplement.
+- **Overlong stat-heavy sentences:** a body sentence exceeds **60 words** due to
+  embedded secondary numbers, cutoffs, or sub-counts.
+- **One-breath check:** reading a sentence aloud forces two pauses to parse
+  nested parentheticals.
+
+**Stopping rule (fixed point):** Once a paragraph has ≤ 2 parentheticals and
+≤ 2 *P*-values per sentence, 0 sentences > 60 words, and only Rule-1 Keep
+numbers remaining, **stop—do not trim it further on repeat passes**. (On a first
+pass of an overcrowded draft, these triggers typically cut ~12–18% of words and
+~15–25% of numeric tokens; on a second pass of an already-clean draft, they
+should trigger ~0% edits.)
+
+## Procedure
+
+1. **Snapshot the baseline.** Confirm the Main Text file (e.g. `draft.md`) and
+   its companion Supplementary file (e.g. `SUPPLEMENTARY.md`). If the workspace
+   is not clean in git, record or copy the pre-edit text before editing so Step
+   4 has an exact baseline.
+2. **De-densify section by section.** Work through Results (and Abstract /
+   Discussion only if parenthetically bloated) one subsection at a time using
+   the Triage Rules. Keep a running list of every lifted sub-number grouped by
+   subsection and source experiment/table ID.
+3. **Archive relocated statistics.** Add or update a structured
+   `Supplementary Note` (matching Main Text section order) holding every lifted
+   sub-number with concise labels and source IDs. When updating an existing
+   Supplement on a repeat pass, append to the existing Extended Statistics note
+   —never create a duplicate note or renumber existing Supplementary Notes or
+   Tables. Ensure every de-densified Main Text paragraph cites the note or
+   relevant Supplementary Table.
+4. **Run the programmatic conservation audit (mandatory):**
+   Run this skill's bundled [scripts/audit_numbers.py](./scripts/audit_numbers.py):
+   ```bash
+   python3 <scidedense_dir>/scripts/audit_numbers.py \
+     --old git:HEAD:path/to/draft.md \
+     --new path/to/draft.md \
+     --supp path/to/SUPPLEMENTARY.md
+   ```
+   (Pass a file path instead of `git:<rev>:<path>` for `--old` when not diffing
+   against git, and pass `--supp` multiple times if statistics are archived
+   across several files.)
+5. **Close all unaccounted gaps and check for mutations.** Inspect every token
+   listed under `unaccounted` AND `added_or_mutated`:
+   - If a token under `unaccounted` is a real statistic, restore it to Main Text
+     or archive it in the Supplementary Note.
+   - Only leave a token out of the Supplement if it is verifiably a pure
+     arithmetic duplicate (e.g. `80.0%` for `16/20`) or rounding equivalence
+     (e.g. `100.0%` -> `100%`).
+   - Confirm `added_or_mutated` contains `0` accidental typos, sign flips, or
+     unit swaps (`%` <-> `×`).
+   Re-run `audit_numbers.py` until zero substantive numbers are unaccounted for
+   or mutated.
+6. **Report the audit.** Present a concise summary with:
+   - Main text word count before -> after (and per-section breakdown if useful)
+   - Parenthetical block count and numeric token count before -> after
+   - Max body sentence length and count of >60-word sentences
+   - Conservation verdict: count relocated to Supplement, count classified as
+     pure arithmetic duplicates, and confirmation of `0` unintended data losses.

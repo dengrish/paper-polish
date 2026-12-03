@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Zero-dependency regression suite for audit_numbers.py and check_integrity.py."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+AUDIT_SCRIPT = ROOT / "skills/scidedense/scripts/audit_numbers.py"
+INTEG_SCRIPT = ROOT / "skills/paper-polish/scripts/check_integrity.py"
+
+sys.path.insert(0, str(AUDIT_SCRIPT.parent))
+sys.path.insert(0, str(INTEG_SCRIPT.parent))
+
+import audit_numbers as an  # noqa: E402
+import check_integrity as ci  # noqa: E402
+
+
+class TestAuditNumbers(unittest.TestCase):
+    def test_scientific_notation_and_symbol_superscripts(self):
+        s = (
+            r"Metric (+0.422 s.d., *P* < 10⁻⁸⁵, *P* < 10⁻³⁰⁰, *P* < 10⁻⁴⁰⁰, "
+            r"10^{-85}, 2.31 \times 10^{-7}, *R*² = 0.505, χ² = 9.1, σ⁷⁰ −35)."
+        )
+        got = set(an.extract_numbers_with_context(s).keys())
+        self.assertEqual(
+            got,
+            {"0.422", "1e-85", "1e-300", "1e-400", "2.31e-7", "0.505", "9.1", "-35"},
+        )
+        self.assertEqual(an.relaxed_key("0.0054"), an.relaxed_key("5.4 × 10⁻³"))
+        self.assertEqual(an.relaxed_key("1e-85"), an.relaxed_key("10^-85"))
+        self.assertNotEqual(an.relaxed_key("1e-400"), an.relaxed_key("0"))
+
+    def test_magnitude_suffixes_and_leading_dot_decimals(self):
+        s = "Across 302k samples and 542k-item panels (3.49M total, 10kb, p < .05, r = -.12, v2.05, ...05)."
+        got = set(an.extract_numbers_with_context(s).keys())
+        self.assertEqual(got, {"302k", "542k", "3.49M", "10kb", "0.05", "-0.12"})
+        self.assertNotEqual(an.relaxed_key("302k"), an.relaxed_key("302"))
+
+    def test_sign_unit_and_mutation_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new_bad = td / "bad.md"
+            new_ok = td / "ok.md"
+            supp = td / "supp.md"
+
+            old.write_text("Gain was +0.115 (5.2%, R^2 = 0.442, 100.0%, 2.44×, P = 1.2 × 10⁻⁹).\n")
+            supp.write_text("Archived: R^2 = 0.442.\n")
+            new_bad.write_text("Gain was -0.115 (5.2x, R^2 = 0.424, 100%, 2.44x, P = 1.2e-9).\n")
+            new_ok.write_text("Gain was 0.115 (5.2%, R^2 = 0.442, 100%, 2.44x, P = 1.2e-9).\n")
+
+            r_bad = subprocess.run(
+                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new_bad), "--supp", str(supp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_bad.returncode, 1)
+            rep_bad = json.loads(r_bad.stdout)
+            added = {x["token"] for x in rep_bad["conservation"]["added_or_mutated"]}
+            self.assertEqual(added, {"-0.115", "0.424", "5.2x"})
+
+            r_ok = subprocess.run(
+                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old), "--new", str(new_ok), "--supp", str(supp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_ok.returncode, 0)
+
+    def test_yaml_html_comments_and_urls_stripped(self):
+        doc = (
+            "---\ntitle: Test\ndate: 2026-12-03\n---\n\n"
+            "<!-- TODO: check 999 -->\n\n"
+            "## Abstract\n\n"
+            "See [dataset](https://example.org/v2/item(1)) and https://doi.org/10.1038/s41586-024-07123-4 for 5.2%.\n"
+        )
+        self.assertEqual(list(an.extract_numbers_with_context(doc).keys()), ["5.2%"])
+
+
+class TestCheckIntegrity(unittest.TestCase):
+    def test_hard_wrapped_markdown_and_tables(self):
+        wrapped = (
+            "---\ntitle: Demo — Draft\n---\n\n"
+            "<!-- See Fig. 99 and Strikingly, -->\n\n"
+            "## Results\n\n"
+            "We analysed 1,671 samples (498 group A across 15 sites and 1,173\n"
+            "group B across 28 sites) using **Method\n"
+            "3.0** and *tool* across every single cohort in our global dataset while\n"
+            "controlling for sample size, batch effects, site fixed effects, and\n"
+            "coverage completeness across all 43 sites, showing that group A\n"
+            "elevated signal over group B (*P* = 0.0072,\n"
+            "Extended Data Table 1, Table 1, Supplementary\n"
+            "Tables 1, 2, and 3) and not only in summer\n"
+            "but also in winter, see [source](https://example.org/a*b/c).\n\n"
+            "## Methods\n\n"
+            "### Main analysis pipeline\n\n"
+            "This methods text must not leak into body counts even with 999 words.\n\n"
+            "```\n# code fence with — em-dash and (unbalanced paren\n```\n"
+        )
+        d = ci.compute_density(wrapped)
+        h = ci.check_hygiene(wrapped, wrapped)
+        xr = ci.extract_xref_bases(wrapped)
+
+        self.assertEqual(d["body_sentences"], 1)
+        self.assertGreater(d["body_max_sentence_words"], 60)
+        self.assertEqual(len(d["body_sentences_gt_60w"]), 1)
+        self.assertEqual(h["markup_unbalanced"], [])
+        self.assertEqual(h["em_dashes_new"], 0)
+        self.assertEqual(len(h["ai_tell_hits"]), 1)
+        self.assertEqual(h["ai_tell_hits"][0]["kind"], "not_x_but_y")
+        self.assertEqual(
+            xr,
+            {"Extended Data Table 1", "Table 1", "Supplementary Table 1", "Supplementary Table 2", "Supplementary Table 3"},
+        )
+        # Verify cross-script parity
+        m_an = an.prose_metrics(an.strip_methods_and_legends(wrapped))
+        self.assertEqual(m_an["words"], d["body_words"])
+        self.assertEqual(m_an["sentences"], d["body_sentences"])
+
+    def test_citations_intervals_footnotes_and_ref_links(self):
+        txt = "Values lie in [0, 1] and [0, 100]; note[^1], [see paper][9], adjacent[1][2], real[3–5]."
+        self.assertEqual(ci.parse_citations(txt), [1, 2, 3, 4, 5])
+
+    def test_unbalanced_markup_catches_broken_bold_italics_brackets_and_links(self):
+        self.assertEqual(len(ci.find_unbalanced_markup("Broken (*P = 0.01).\n")), 1)
+        self.assertEqual(len(ci.find_unbalanced_markup("Broken **bold and [13.\n")), 2)
+        self.assertEqual(len(ci.find_unbalanced_markup("See [broken](https://example.org/foo.\n")), 1)
+
+    def test_end_to_end_polish_and_repeat_run_idempotency(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            draft = td / "draft.md"
+            supp = td / "SUPPLEMENTARY.md"
+            refs = td / "REFERENCES.md"
+
+            draft.write_text(
+                "## Abstract\n\n"
+                "We studied 1,000 samples[1] across 10 sites (50.0% A, 30.0% B, 20.0% C, *P* = 1.2 × 10⁻⁵, *P* = 0.003, *P* = 0.041).\n\n"
+                "## Results\n\n"
+                "Area under the curve (AUC; +0.250, *P* = 1.2 × 10⁻⁵) rose across 25 cohorts "
+                "(0.750 versus 0.650, *P* = 2.0 × 10⁻⁴; replicate 0.710, *P* = 0.012; Fig. 1a, Supplementary Note 1). "
+                "Strikingly, AUC held — everywhere[2].\n"
+            )
+            supp.write_text("# Supplementary\n\n## Supplementary Note 1: Extended Statistics\n\n- Init.\n")
+            refs.write_text("1. Author A. 2024.\n2. Author B. 2025.\n")
+
+            base = td / "baseline_draft.md"
+            shutil.copy(draft, base)
+
+            # Apply clean Pass 1 + 2 + 3 edits
+            draft.write_text(
+                "## Abstract\n\n"
+                "We studied 1,000 samples[1] across 10 sites (*P* = 1.2 × 10⁻⁵; Supplementary Note 1).\n\n"
+                "## Results\n\n"
+                "Area under the curve (AUC; +0.250, *P* = 1.2 × 10⁻⁵) rose across 25 cohorts "
+                "(0.750 versus 0.650, *P* = 2.0 × 10⁻⁴; Fig. 1a, Supplementary Note 1). "
+                "AUC held everywhere[2].\n"
+            )
+            supp.write_text(
+                "# Supplementary\n\n## Supplementary Note 1: Extended Statistics\n\n"
+                "- Sites: 50% A, 30% B, 20% C (*P* = 0.003, *P* = 0.041).\n"
+                "- Replicate: 0.710 (*P* = 0.012).\n"
+            )
+
+            r_num = subprocess.run(
+                ["python3", str(AUDIT_SCRIPT), "--json", "--old", str(base), "--new", str(draft), "--supp", str(supp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_num.returncode, 0)
+            c = json.loads(r_num.stdout)["conservation"]
+            self.assertEqual(c["unaccounted_count"], 0)
+            self.assertEqual(c["added_or_mutated_count"], 0)
+
+            r_int = subprocess.run(
+                ["python3", str(INTEG_SCRIPT), "--old", str(base), "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_int.returncode, 0)
+            self.assertIn("Verdict: PASS", r_int.stdout)
+
+            r_pre = subprocess.run(
+                ["python3", str(INTEG_SCRIPT), "--preflight", "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
+                text=True, capture_output=True,
+            )
+            self.assertIn("Pass 1 (scidedense): SKIP", r_pre.stdout)
+            self.assertIn("Pass 2 (sciwrite):   SURGICAL", r_pre.stdout)
+            self.assertIn("Pass 3 (humanizer):  SURGICAL_OR_SKIP", r_pre.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
