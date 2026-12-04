@@ -123,42 +123,32 @@ _PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d)"
 _PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d)"
 _ANY_XREF_TOK = rf"(?:{_PANEL_TOK}|{_PLAIN_XREF_TOK})"
 _ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:\s*[–\-]\s*{_ANY_XREF_TOK})?"
-_PANEL_UNIT_GUARD = (
-    r"(?!\s+(?:of|per|was|were|is|are|has|had|post|pre|after|before|later|ago|elapsed|total|"
-    r"applied|administered|added|injected|treated|enrichment|coverage|depth|temperature|"
-    r"parameters?|weights?|cells?|reads?|samples?|patients?|donors?|variants?|sites?|genes?|"
-    r"peaks?|cohorts?|higher|lower|faster|slower|increase|decrease|reduction|gain|loss)\b)"
-)
-_PANEL_COMMA_UNIT_GUARD = (
-    r"(?!(?<=\d[gLmshKVkMBxX])(?!(?:\s*(?:[,;\.\)\]:]|\band\b|"
-    r"(?:show|shows|display|displays|illustrate|illustrates|present|presents|summarize|summarizes|"
-    r"compare|compares|depict|depicts|confirm|confirms|demonstrate|demonstrates|indicate|indicates|"
-    r"reveal|reveals|support|supports|provide|provides|list|lists|contain|contains|include|includes|"
-    r"report|reports)\b)|$)))"
+_PANEL_COMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
+_PANEL_AND_GUARD = (
+    r"(?!\s*(?:°[CF]?|Å|Ω)"
+    r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
+    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|pp|"
+    r"of\s+which|out\s+of)\b"
+    r"|(?:(?:independent|additional|extra|total|distinct|other|more|new|separate)\s+)?"
+    r"(?!(?:as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas)\b)"
+    r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
+    r"|(?<=\d{2}[xX])\s+[a-z])"
 )
 _PANEL_XREF_PLURAL_RE = re.compile(
     r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs\.?|Figures|Tables)\s+"
     rf"{_ANY_XREF_ITEM}"
-    rf"(?:\s*,\s*{_ANY_XREF_ITEM}{_PANEL_UNIT_GUARD}{_PANEL_COMMA_UNIT_GUARD})*"
-    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_ANY_XREF_ITEM}{_PANEL_UNIT_GUARD})?"
+    rf"(?:\s*,\s*{_ANY_XREF_ITEM}{_PANEL_COMMA_FOLLOW})*"
+    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_ANY_XREF_ITEM}{_PANEL_AND_GUARD})?"
 )
 _PANEL_XREF_SINGULAR_RE = re.compile(
     r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Fig\.?|Figure|Table)\s+"
-    rf"(?P<first>{_ANY_XREF_ITEM})"
-    rf"(?P<tail>(?:\s*,\s*{_PANEL_TOK})*(?:\s*(?:,\s*and\b|\band\b)\s*{_PANEL_TOK}{_PANEL_UNIT_GUARD})?)"
+    rf"{_ANY_XREF_ITEM}"
+    rf"(?:\s*,\s*{_PANEL_TOK}{_PANEL_COMMA_FOLLOW})*"
+    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_PANEL_TOK}{_PANEL_AND_GUARD})?"
 )
 _PANEL_TOK_MASK_RE = re.compile(rf"(?:[–\-]\s*)?{_PANEL_TOK}(?:\s*[–\-])?")
 DECADE_AGE_RE = re.compile(
     r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
-    re.IGNORECASE,
-)
-_ENTITY_LABEL_RE = re.compile(
-    r"\b(?:Table|Fig\.?|Figure|Phase|Type|Stage|Cohort|Group|Mode|Step|Note|Tier|Fold|Model|"
-    r"Experiment|Class|Arm|Grade|Cluster|Version|v|Part|Section|Chapter|Panel|Chromosome|Chr)\s+$",
-    re.IGNORECASE,
-)
-_STAT_BEFORE_NUM_RE = re.compile(
-    r"\b(?:median|mean|average|avg|IQR|CI|CIs|OR|HR|RR|beta|β|slope|effect|rate|score|auc|auroc|r|rho|ρ|tau|τ)\s*(?:[=:~]\s*)?$",
     re.IGNORECASE,
 )
 
@@ -242,18 +232,18 @@ def _strip_citations_preserving_intervals(text: str) -> str:
         if any(x == 0 or x > 500 for x in nums):
             return m.group(0)
         before = text[max(0, m.start() - 40):m.start()]
-        if ("," in grp or "–" in grp or "-" in grp):
+        if "," in grp or "–" in grp or "-" in grp:
             if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
                 return m.group(0)
             if len(nums) == 2 and nums[0] < nums[1]:
                 m_prev = re.search(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)(%?)\s+$", before)
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
                     pre_num = before[:m_prev.start()]
-                    if not _ENTITY_LABEL_RE.search(pre_num) and (
+                    if (
                         m_prev.group(2) == "%"
                         or "." in m_prev.group(1)
                         or m_prev.group(1).startswith("-")
-                        or _STAT_BEFORE_NUM_RE.search(pre_num)
+                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
                     ):
                         return m.group(0)
         return ""
@@ -278,36 +268,14 @@ def _normalize_dashes_for_numbers(text: str) -> str:
 
 def _mask_panel_xrefs(text: str) -> str:
     """Mask panel-lettered figure/table tokens (`1a, b`, `2g`, `2B`) inside singular and plural cross-refs without leaking units."""
-    def _repl_plural(m: re.Match) -> str:
+    def _repl(m: re.Match) -> str:
         span = m.group(0)
         if not re.search(r"\d[A-Za-z]", span):
             return span
         return _PANEL_TOK_MASK_RE.sub(" ", span)
 
-    def _repl_singular(m: re.Match) -> str:
-        span = m.group(0)
-        first = m.group("first")
-        tail = m.group("tail")
-        if not re.search(r"\d[A-Za-z]", span):
-            return span
-        # For bare comma continuations after singular Fig./Table (`Fig. 1, 20g of sample` vs `Fig. 1a, 1g`),
-        # keep comma-linked panels only when they share the first item's figure number (e.g. `Fig. 1a, 1g`)
-        # or aren't a unit-letter measurement token.
-        first_num_m = re.match(r"S?(\d+)", first)
-        first_num = first_num_m.group(1) if first_num_m else None
-        if tail and tail.lstrip().startswith(",") and not re.match(r"^\s*,\s*and\b", tail):
-            next_tok_m = re.match(r"^\s*,\s*(S?(\d+)[A-Za-z]\b)", tail)
-            if next_tok_m:
-                tok_txt, tok_num = next_tok_m.group(1), next_tok_m.group(2)
-                if tok_num != first_num and re.fullmatch(r"\d+[gLmshKVkMBxX]", tok_txt):
-                    # Mask only the first part (before the comma), preserving the measurement after the comma
-                    prefix_len = len(span) - len(tail)
-                    head = span[:prefix_len]
-                    return (_PANEL_TOK_MASK_RE.sub(" ", head) if re.search(r"\d[A-Za-z]", head) else head) + tail
-        return _PANEL_TOK_MASK_RE.sub(" ", span)
-
-    t = _PANEL_XREF_PLURAL_RE.sub(_repl_plural, text)
-    return _PANEL_XREF_SINGULAR_RE.sub(_repl_singular, t)
+    t = _PANEL_XREF_PLURAL_RE.sub(_repl, text)
+    return _PANEL_XREF_SINGULAR_RE.sub(_repl, t)
 
 
 def preprocess_for_numbers(text: str) -> str:
@@ -390,26 +358,27 @@ def build_supp_rounding_index(supp_tokens: set[str]) -> dict[tuple[bool, str], l
     return idx
 
 
-def find_higher_precision_supp_match(
+def find_higher_precision_supp_matches(
     tok: str,
     supp_index: dict[tuple[bool, str], list[tuple[str, Decimal, int]]],
-) -> str | None:
+) -> list[str]:
     """
-    Match a removed decimal token against a strictly higher-precision value in `--supp`
-    with identical sign and unit (e.g. `-0.0089` <-> `-0.00891`, `65.4%` <-> `65.42%`).
-    Rejects bare integers, bare powers of 10, zero, and 1-significant-digit decimals (`0.5`, `0.05`)
-    to prevent loose false matches like `0.5` <-> `0.46`.
+    Match a removed decimal token against all strictly higher-precision values in `--supp`
+    with identical sign and unit (e.g. `-0.0089` <-> `-0.00891`, `65.4%` <-> `65.42%`),
+    ordered by numeric proximity so Layer B sees every candidate when multiple values round
+    to the same display precision. Rejects bare integers, bare powers of 10, zero, and
+    1-significant-digit decimals (`0.5`, `0.05`).
     """
     parsed = parse_decimal_for_rounding(tok)
     if not parsed:
-        return None
+        return []
     is_neg, unit, tok_dec, tok_exp, has_dp = parsed
     if not has_dp or tok_dec == 0:
-        return None
+        return []
     sig_digits = len(tok_dec.as_tuple().digits)
     # Count non-leading significant digits (Decimal.as_tuple().digits has no leading zeros for nonzero)
     if sig_digits < 2:
-        return None
+        return []
     quant = Decimal(1).scaleb(tok_exp)
     matches: list[tuple[Decimal, str]] = []
     for cand_tok, cand_dec, cand_exp in supp_index.get((is_neg, unit), ()):
@@ -423,10 +392,16 @@ def find_higher_precision_supp_match(
                 matches.append((abs(cand_dec - tok_dec), cand_tok))
         except InvalidOperation:
             continue
-    if matches:
-        matches.sort(key=lambda x: (x[0], x[1]))
-        return matches[0][1]
-    return None
+    matches.sort(key=lambda x: (x[0], x[1]))
+    return [tok_str for _, tok_str in matches]
+
+
+def find_higher_precision_supp_match(
+    tok: str,
+    supp_index: dict[tuple[bool, str], list[tuple[str, Decimal, int]]],
+) -> str | None:
+    matches = find_higher_precision_supp_matches(tok, supp_index)
+    return matches[0] if matches else None
 
 
 def find_partial_count_drops(
@@ -436,6 +411,7 @@ def find_partial_count_drops(
     new_nums: dict[str, list[str]],
     supp_nums: dict[str, list[str]],
     old_supp_nums: dict[str, list[str]] | None,
+    supp_round_index: dict[tuple[bool, str], list[tuple[str, Decimal, int]]] | None = None,
 ) -> list[dict]:
     """
     Catch silent drops of repeated tokens (e.g. `19 phyla`, `103 phyla`) that survive
@@ -525,15 +501,20 @@ def find_partial_count_drops(
                     locs = hunk_contexts[t]
                     break
         line_no, ctx = locs[0] if locs else (0, old_nums[rep_tok][0])
+        in_supp_exact = rep_tok in supp_nums or supp_rk_counts[rk] > 0
+        hp_matches = [] if (in_supp_exact or not supp_round_index) else find_higher_precision_supp_matches(rep_tok, supp_round_index)
         drops.append({
             "token": rep_tok,
             "old_count": c_old,
             "new_count": c_new,
-            "in_supp": (rep_tok in supp_nums or supp_rk_counts[rk] > 0),
+            "in_supp": in_supp_exact or bool(hp_matches),
+            "supp_higher_match": hp_matches[0] if hp_matches else None,
+            "supp_higher_matches": hp_matches,
             "supp_delta": supp_delta,
             "line": line_no,
             "context": ctx,
         })
+    drops.sort(key=lambda d: (d["in_supp"], d["supp_higher_match"] is None, d["token"]))
     return drops
 
 
@@ -578,10 +559,11 @@ def strip_methods_and_legends(text: str) -> str:
 
 
 def split_sentences(text: str) -> list[str]:
+    clean = CITATION_BRACKET_RE.sub("", text)
     sent_text = re.sub(
         r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
-        text,
+        clean,
     )
     sent_text = re.sub(r"\bal\.(?=\s*(?:\[|\(|\d|,|[a-z]))", "al<DOT>", sent_text)
     sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
@@ -604,15 +586,17 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
     fence_char: str | None = None
     in_fenced_div = False
     in_blockquote = False
+    in_display_math = False
 
     def flush() -> None:
-        nonlocal buf, in_blockquote
+        nonlocal buf, in_blockquote, in_display_math
         if buf:
             joined = " ".join(buf)
             if not (body_only and INLINE_NON_BODY_PARA_RE.match(joined)):
                 paras.append(joined)
             buf = []
         in_blockquote = False
+        in_display_math = False
 
     for ln in clean.splitlines():
         s = ln.strip()
@@ -631,6 +615,16 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
                 if FENCED_DIV_CLOSE_RE.match(s):
                     in_fenced_div = False
                 continue
+        if not s:
+            flush()
+            continue
+        if s == "$$":
+            buf.append(s)
+            in_display_math = not in_display_math
+            continue
+        if in_display_math:
+            buf.append(s)
+            continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
             flush()
@@ -650,7 +644,7 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
             continue
         if body_only and skip_level is not None:
             continue
-        if not s or s.startswith("|") or _HR_RE.match(s):
+        if s.startswith("|") or _HR_RE.match(s):
             flush()
             continue
         if not body_only and (FENCED_DIV_OPEN_RE.match(s) or FENCED_DIV_CLOSE_RE.match(s)):
@@ -746,9 +740,18 @@ def main() -> int:
         elif tok in supp_nums or rk in supp_relaxed:
             archived_in_supp.append(tok)
         else:
-            hp_match = find_higher_precision_supp_match(tok, supp_round_index)
-            if hp_match is not None:
-                archived_in_supp_rounded.append({"token": tok, "supp_match": hp_match})
+            hp_matches = find_higher_precision_supp_matches(tok, supp_round_index)
+            if hp_matches:
+                archived_in_supp_rounded.append({
+                    "token": tok,
+                    "supp_match": hp_matches[0],
+                    "supp_matches": hp_matches,
+                    "supp_context": supp_nums[hp_matches[0]][0] if hp_matches[0] in supp_nums else "",
+                    "supp_contexts": [
+                        {"match": m, "context": supp_nums[m][0]}
+                        for m in hp_matches if m in supp_nums
+                    ],
+                })
             else:
                 unaccounted.append({
                     "token": tok,
@@ -765,7 +768,7 @@ def main() -> int:
             })
 
     partial_drops = find_partial_count_drops(
-        old_text, new_text, old_nums, new_nums, supp_nums, old_supp_nums
+        old_text, new_text, old_nums, new_nums, supp_nums, old_supp_nums, supp_round_index
     )
 
     report = {
@@ -813,8 +816,17 @@ def main() -> int:
         print(f"  Archived in supp (higher): {c['archived_in_supp_rounded_count']}")
         if c["archived_in_supp_rounded"]:
             r_limit = None if args.show_all else 10
+            c_limit = None if args.show_all else 3
             for item in c["archived_in_supp_rounded"][:r_limit]:
-                print(f"    ~ {item['token']:14s} -> {item['supp_match']}")
+                ctxs = item.get("supp_contexts") or [{"match": item["supp_match"], "context": item.get("supp_context", "")}]
+                first = ctxs[0]
+                s_ctx = f" | supp: ...{first['context']}..." if first.get("context") else ""
+                print(f"    ~ {item['token']:14s} -> {first['match']}{s_ctx}")
+                for extra in ctxs[1:c_limit]:
+                    e_ctx = f" | supp: ...{extra['context']}..." if extra.get("context") else ""
+                    print(f"      {'':14s}    {extra['match']}{e_ctx}")
+                if c_limit is not None and len(ctxs) > c_limit:
+                    print(f"      {'':14s}    (+{len(ctxs) - c_limit} more; pass --show-all for all)")
         print(f"  Unaccounted (review!):     {c['unaccounted_count']}")
         for item in c["unaccounted"]:
             print(f"    - {item['token']:14s} | ...{item['context']}...")
@@ -827,10 +839,18 @@ def main() -> int:
             suffix = "" if (args.show_all or len(shown) == c["partial_count_drops_count"]) else f", showing {len(shown)} (pass --show-all for all)"
             print(f"Partial occurrence drops (verify, {c['partial_count_drops_count']} total{suffix}):")
             for item in shown:
+                hp_list = item.get("supp_higher_matches") or ([item["supp_higher_match"]] if item.get("supp_higher_match") else [])
+                if hp_list:
+                    shown_hp = ", ".join(hp_list if args.show_all else hp_list[:3])
+                    if not args.show_all and len(hp_list) > 3:
+                        shown_hp += f", +{len(hp_list) - 3} more"
+                    presence = f"in supp (higher: {shown_hp})"
+                else:
+                    presence = "in supp" if item["in_supp"] else "NOT in supp"
                 supp_info = (
-                    f"supp {item['supp_delta']:+d}"
+                    f"{presence}, supp {item['supp_delta']:+d}"
                     if item["supp_delta"] is not None
-                    else ("in supp" if item["in_supp"] else "NOT in supp")
+                    else presence
                 )
                 loc = f"L{item['line']} " if item["line"] else ""
                 print(f"    ~ {item['token']:14s} ({item['old_count']}->{item['new_count']}, {supp_info}) | {loc}...{item['context']}...")

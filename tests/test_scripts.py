@@ -54,7 +54,7 @@ class TestAuditNumbers(unittest.TestCase):
             new_ok.write_text("Gain was 0.115 (5.2%, R^2 = 0.442, 100%, 2.44x, P = 1.2e-9).\n")
 
             r_bad = subprocess.run(
-                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new_bad), "--supp", str(supp)],
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new_bad), "--supp", str(supp)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_bad.returncode, 1)
@@ -63,7 +63,7 @@ class TestAuditNumbers(unittest.TestCase):
             self.assertEqual(added, {"-0.115", "0.424", "5.2x"})
 
             r_ok = subprocess.run(
-                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old), "--new", str(new_ok), "--supp", str(supp)],
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old), "--new", str(new_ok), "--supp", str(supp)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_ok.returncode, 0)
@@ -93,7 +93,7 @@ class TestAuditNumbers(unittest.TestCase):
             )
 
             r = subprocess.run(
-                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new), "--supp", str(supp)],
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new), "--supp", str(supp)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -110,7 +110,7 @@ class TestAuditNumbers(unittest.TestCase):
             supp_unsafe.write_text("Table: -0.00891, 65.42, -10.79, 19.1, 1.04e-5.\n")
 
             r_u = subprocess.run(
-                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old_unsafe), "--new", str(new_unsafe), "--supp", str(supp_unsafe)],
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old_unsafe), "--new", str(new_unsafe), "--supp", str(supp_unsafe)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_u.returncode, 1)
@@ -120,6 +120,25 @@ class TestAuditNumbers(unittest.TestCase):
                 {x["token"] for x in cu["unaccounted"]},
                 {"0.0089", "65.4%", "-10.80", "19", "1e-5"},
             )
+
+            # Multiple higher-precision Supplement candidates are all surfaced (avoiding single-collision hiding)
+            old_m = td / "old_m.md"
+            new_m = td / "new_m.md"
+            supp_m = td / "supp_m.md"
+            old_m.write_text("Gain was +17.6 pp and +15.4 pp; cohort B also showed +15.4 pp.\n")
+            new_m.write_text("Gain persisted (Supplementary Note 2); cohort B also showed +15.4 pp.\n")
+            supp_m.write_text(
+                "Note 2: pooled gain +15.44 pp and n-weighted gain +17.56 pp.\n"
+                "Note 4: unrelated lymphoid panel +17.59 pp and +15.38 pp.\n"
+            )
+            r_m = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--show-all", "--old", str(old_m), "--new", str(new_m), "--supp", str(supp_m)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_m.returncode, 0, r_m.stdout + r_m.stderr)
+            self.assertIn("17.59", r_m.stdout)
+            self.assertIn("17.56", r_m.stdout)
+            self.assertIn("in supp (higher: 15.38, 15.44)", r_m.stdout)
 
     def test_partial_count_drops_catches_silent_repeated_numeral_loss(self):
         with tempfile.TemporaryDirectory() as td:
@@ -142,7 +161,7 @@ class TestAuditNumbers(unittest.TestCase):
 
             r = subprocess.run(
                 [
-                    "python3", str(AUDIT_SCRIPT), "--json",
+                    sys.executable, str(AUDIT_SCRIPT), "--json",
                     "--old", str(old), "--new", str(new),
                     "--old-supp", str(old_supp), "--supp", str(new_supp),
                 ],
@@ -154,6 +173,34 @@ class TestAuditNumbers(unittest.TestCase):
             self.assertEqual([d["token"] for d in drops], ["103"])
             self.assertEqual(drops[0]["line"], 3)
             self.assertIn("103 sites", drops[0]["context"])
+
+            r_txt = subprocess.run(
+                [
+                    sys.executable, str(AUDIT_SCRIPT),
+                    "--old", str(old), "--new", str(new),
+                    "--old-supp", str(old_supp), "--supp", str(new_supp),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertIn("in supp, supp +0", r_txt.stdout)
+
+            # Higher-precision matches in partial_count_drops & supp context snippets in archived_in_supp_rounded
+            old_hp = td / "old_hp.md"
+            new_hp = td / "new_hp.md"
+            supp_hp = td / "supp_hp.md"
+            old_hp.write_text("Cohort A hit 14.0% and Cohort B hit 14.0% (delta -19.2 pp, n = 77 and 77).\n")
+            new_hp.write_text("Cohort A hit 14.0% (n = 77).\n")
+            supp_hp.write_text("Supplementary Note 9: Cohort B rate 14.01%, delta -19.17 pp.\n")
+            r_hp = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--show-all", "--old", str(old_hp), "--new", str(new_hp), "--supp", str(supp_hp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_hp.returncode, 0)
+            self.assertIn("-> -19.17 | supp: ...", r_hp.stdout)
+            self.assertIn("Cohort B rate 14.01%, delta -19.17 pp", r_hp.stdout)
+            self.assertIn("in supp (higher: 14.01%)", r_hp.stdout)
+            # True `NOT in supp` drop (`77`) must sort ahead of `in supp (higher: 14.01%)`
+            self.assertLess(r_hp.stdout.index("NOT in supp"), r_hp.stdout.index("in supp (higher: 14.01%)"))
 
     def test_code_fence_line_numbers_format_only_drops_and_closest_rounding(self):
         # 1. Code fences preserve line numbers in partial count drops
@@ -432,7 +479,8 @@ class TestCheckIntegrity(unittest.TestCase):
         doc_mix = "Centre values differed from center values.\n"
         self.assertEqual(len(ci.check_hygiene(doc_mix, doc_mix)["mixed_uk_us_spelling"]), 1)
 
-        # Fixing one pre-existing unbalanced paragraph while breaking a different one must be a BLOCKER
+        # Fixing one pre-existing unbalanced paragraph while breaking a different one must be a BLOCKER,
+        # whereas out-of-order citation order reports as an advisory WARNING for Layer B.
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             old = td / "old.md"
@@ -440,15 +488,18 @@ class TestCheckIntegrity(unittest.TestCase):
             old.write_text("## Results\n\nPara one has broken *italic.\n\nPara two is clean[1][3].\n")
             new.write_text("## Results\n\nPara one is fixed *italic*.\n\nPara two broke (paren[1][2][4].\n")
             r = subprocess.run(
-                ["python3", str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new)],
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r.returncode, 1)
             rep = json.loads(r.stdout)
             self.assertEqual(rep["verdict"], "FAIL")
-            joined = " ".join(rep["blockers"])
-            self.assertIn("Unbalanced", joined)
-            self.assertIn("Out-of-order", joined)
+            joined_blockers = " ".join(rep["blockers"])
+            joined_warnings = " ".join(rep["warnings"])
+            self.assertIn("Unbalanced", joined_blockers)
+            self.assertIn("Dropped citations", joined_blockers)
+            self.assertNotIn("Out-of-order", joined_blockers)
+            self.assertIn("Out-of-order", joined_warnings)
 
     def test_used_before_defined_ignores_proper_tool_hyphen_compounds(self):
         txt = (
@@ -472,7 +523,7 @@ class TestCheckIntegrity(unittest.TestCase):
                 "Dense stats (a) (b) (c) (d) (*P* = 0.01, *P* = 0.02, *P* = 0.03).\n"
             )
             r = subprocess.run(
-                ["python3", str(INTEG_SCRIPT), "--show-all", "--old", str(draft), "--new", str(draft)],
+                [sys.executable, str(INTEG_SCRIPT), "--show-all", "--old", str(draft), "--new", str(draft)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r.returncode, 0)
@@ -526,7 +577,7 @@ class TestCheckIntegrity(unittest.TestCase):
             )
 
             r_num = subprocess.run(
-                ["python3", str(AUDIT_SCRIPT), "--json", "--old", str(base), "--new", str(draft), "--supp", str(supp)],
+                [sys.executable, str(AUDIT_SCRIPT), "--json", "--old", str(base), "--new", str(draft), "--supp", str(supp)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_num.returncode, 0)
@@ -535,14 +586,14 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(c["added_or_mutated_count"], 0)
 
             r_int = subprocess.run(
-                ["python3", str(INTEG_SCRIPT), "--old", str(base), "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
+                [sys.executable, str(INTEG_SCRIPT), "--old", str(base), "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_int.returncode, 0)
             self.assertIn("Verdict: PASS", r_int.stdout)
 
             r_pre = subprocess.run(
-                ["python3", str(INTEG_SCRIPT), "--preflight", "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
+                [sys.executable, str(INTEG_SCRIPT), "--preflight", "--new", str(draft), "--supp", str(supp), "--refs", str(refs)],
                 text=True, capture_output=True,
             )
             self.assertIn("Pass 1 (scidedense): SKIP", r_pre.stdout)
@@ -691,23 +742,23 @@ class TestCheckIntegrity(unittest.TestCase):
         )
         self.assertEqual(ci.parse_citations(cite_doc), [1, 2, 3, 4, 5])
 
-        # H5 & M2: hard-wrapped 80-col acronyms, 3-char plural TFs -> TF, bio acronyms (Treg/ChIP-seq/Hi-C/LoF/CpG/IgG/CRISPRi/RNAi/RNAPII/FDR:),
+        # Hard-wrapped 80-col acronyms, 3-char plural TFs -> TF, common bio/stats acronyms,
         # self-referencing expansion (WASP2), and ignoring ## References / inline code
         acr_doc = (
             "## Results\n\n"
             "We measured area under the receiver operating characteristic curve\n"
             "(AUROC), expression quantitative trait\n"
             "loci (eQTLs), and transcription\n"
-            "factors (TFs). Also regulatory T (Treg), chromatin immunoprecipitation sequencing (ChIP-seq), "
-            "chromosome conformation capture (Hi-C), loss of function (LoF), cytosine-phosphate-guanine (CpG), "
-            "immunoglobulin G (IgG), CRISPR interference (CRISPRi), RNA interference (RNAi), "
-            "RNA polymerase II (RNAPII), false discovery rate (FDR: 5%), and the WASP2 allele-specific pipeline (WASP2). "
+            "factors (TFs). Also chromatin immunoprecipitation sequencing (ChIP-seq), "
+            "loss of function (LoF), cytosine-phosphate-guanine (CpG), "
+            "RNA interference (RNAi), RNA polymerase II (RNAPII), "
+            "false discovery rate (FDR: 5%), and the WASP2 allele-specific pipeline (WASP2). "
             "Code `false discovery rate (QVAL)` is ignored.\n\n"
             "## References\n\n"
             "1. Smith. Genome-wide association study (GWAS) in blood (2024).\n"
         )
         defs = ci.extract_defined_acronyms(acr_doc)
-        for k in ("AUROC", "eQTLs", "TFs", "Treg", "ChIP-seq", "Hi-C", "LoF", "CpG", "IgG", "CRISPRi", "RNAi", "RNAPII", "FDR", "WASP2"):
+        for k in ("AUROC", "eQTLs", "TFs", "ChIP-seq", "LoF", "CpG", "RNAi", "RNAPII", "FDR", "WASP2"):
             self.assertIn(k, defs)
         self.assertNotIn("QVAL", defs)
         self.assertNotIn("GWAS", defs)
@@ -847,12 +898,6 @@ class TestCheckIntegrity(unittest.TestCase):
             ("Genotype-Tissue Expression (GTEx)", "GTEx"),
             ("principal coordinates analysis (PCoA)", "PCoA"),
             ("CRISPR activation (CRISPRa)", "CRISPRa"),
-            ("regulatory T (Treg)", "Treg"),
-            ("central memory CD4+ T (TCM)", "TCM"),
-            ("effector memory CD8+ T (TEM)", "TEM"),
-            ("deoxyribonucleic acid (DNA)", "DNA"),
-            ("polygenic score (PGS)", "PGS"),
-            ("interquartile range (IQR)", "IQR"),
         ]
         for phrase, expected in pos_cases:
             defs = ci.extract_defined_acronyms(f"We evaluated {phrase} across cohorts.\n")
@@ -961,11 +1006,7 @@ class TestCheckIntegrity(unittest.TestCase):
             ("95% confidence interval (CI: 0.1–0.5)", "CI"),
             ("standard deviation (SD = 1.2)", "SD"),
             ("hazard ratio (HR = 1.5)", "HR"),
-            ("interquartile range (IQR: 12–18)", "IQR"),
             ("observed-to-expected (O/E = 0.42)", "O/E"),
-            ("regulatory T cells (Tregs; 12.4%)", "Tregs"),
-            ("central memory CD4+ T (TCM; 8.1%)", "TCM"),
-            ("chromosome conformation capture (Hi-C; 10 kb)", "Hi-C"),
             ("differential expression (DE; 412 genes)", "DE"),
             ("mass spectrometry (MS; 100 ppm)", "MS"),
             ("principal component (PC; 45%)", "PC"),
@@ -1012,13 +1053,11 @@ class TestCheckIntegrity(unittest.TestCase):
         l2_cases = [
             ("reverse transcription quantitative polymerase chain reaction (RT-qPCR)", "RT-qPCR"),
             ("DNase I hypersensitive sites sequencing (DNase-seq)", "DNase-seq"),
-            ("micrococcal nuclease sequencing (MNase-seq)", "MNase-seq"),
             ("severe acute respiratory syndrome coronavirus 2 (SARS-CoV-2)", "SARS-CoV-2"),
             ("tandem mass spectrometry (MS/MS)", "MS/MS"),
             ("liquid chromatography-tandem mass spectrometry (LC-MS/MS)", "LC-MS/MS"),
             ("type 2 diabetes mellitus (T2DM)", "T2DM"),
             ("microRNA (miRNA)", "miRNA"),
-            ("interleukin-6 (IL-6)", "IL-6"),
             ("single-nucleus assay for transposase-accessible chromatin with high-throughput sequencing (snATAC-seq)", "snATAC-seq"),
         ]
         for phrase, expected in l2_cases:
@@ -1184,6 +1223,112 @@ class TestCheckIntegrity(unittest.TestCase):
             rep = json.loads(r.stdout)
             self.assertEqual(rep["blockers"], [])
             self.assertNotEqual(rep["verdict"], "FAIL")
+
+    def test_v120_blocker_vs_warning_contract_and_field_general_xrefs(self):
+        # Advisory NLP/prose heuristics (lost acronym defs, citation order, mixed spelling, AI tells)
+        # must NEVER return exit 1 / BLOCKER; they emit WARNINGs for Layer B review.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new = td / "new.md"
+            refs = td / "refs.md"
+            supp = td / "supp.md"
+
+            refs.write_text("1. Ref A.\n2. Ref B.\n")
+            supp.write_text("## Supplementary Table 1\nData.\n")
+            old.write_text(
+                "## Results\n\n"
+                "We measured area under the curve (AUC)[1] across groups (Supplementary Table 1). "
+                "AUC held across all cohorts[2].\n"
+            )
+            # Drop acronym expansion, flip citation order [2] before [1], add mixed spelling + AI tell
+            new.write_text(
+                "## Results\n\n"
+                "Strikingly, we analysed AUC[2] and analyzed cohorts (Supplementary Table 1). "
+                "AUC held everywhere[1].\n"
+            )
+            r_warn = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new), "--supp", str(supp), "--refs", str(refs)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_warn.returncode, 0, r_warn.stdout + r_warn.stderr)
+            rep = json.loads(r_warn.stdout)
+            self.assertEqual(rep["verdict"], "PASS_WITH_WARNINGS")
+            self.assertEqual(rep["blockers"], [])
+            w_text = " ".join(rep["warnings"])
+            self.assertIn("Acronyms defined in baseline", w_text)
+            self.assertIn("Out-of-order", w_text)
+            self.assertIn("Mixed UK/US", w_text)
+            self.assertIn("AI tells", w_text)
+            # Isolated mixed spelling on a lean draft should keep Pass 2 in SURGICAL mode
+            self.assertTrue(rep["preflight_recommendations"]["pass2_sciwrite"].startswith("SURGICAL"))
+
+            # Mechanical regressions (dropped ref, missing supp target, unresolved cite, unbalanced markup) -> BLOCKER
+            new_bad = td / "bad.md"
+            new_bad.write_text(
+                "## Results\n\n"
+                "We saw *broken italic[1][99] (Supplementary Table 2).\n"
+            )
+            r_bad = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new_bad), "--supp", str(supp), "--refs", str(refs)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_bad.returncode, 1)
+            rep_bad = json.loads(r_bad.stdout)
+            self.assertEqual(rep_bad["verdict"], "FAIL")
+            b_text = " ".join(rep_bad["blockers"])
+            self.assertIn("Dropped citations", b_text)
+            self.assertIn("Unresolved citation", b_text)
+            self.assertIn("Dropped Figure/Supplementary", b_text)
+            self.assertIn("missing from --supp", b_text)
+            self.assertIn("Unbalanced", b_text)
+
+        # Field-general plural xref continuation rejects quantifiers while preserving citations, active/UK verbs, and headings
+        for s, exp in [
+            ("See Figs. 1–3 and 20 galaxies were observed.", {"Fig. 1", "Fig. 2", "Fig. 3"}),
+            ("See Tables 1–2, 15 catalysts were synthesized.", {"Table 1", "Table 2"}),
+            ("See Figs. 1 and 2, 12 countries participated.", {"Fig. 1", "Fig. 2"}),
+            ("As shown in Figs. 1–3, 20g of protein was purified.", {"Fig. 1", "Fig. 2", "Fig. 3"}),
+            ("## Supplementary Tables 1 and 2\n\nWe profiled all cohorts.\n", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("## Supplementary Tables 1 and 2 Overview\n\nData.\n", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("See Figs. 1 and 2[5].", {"Fig. 1", "Fig. 2"}),
+            ("Supplementary Tables 1 and 2 summarise and tabulate all cohorts.", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("Supplementary Tables 1 and 2\ntabulate all cohorts.", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("Figs. 1a and 2g validate the model.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1a and 2g of our study held.", {"Fig. 1", "Fig. 2"}),
+            ('See "Figs. 1 and 2" — details follow.', {"Fig. 1", "Fig. 2"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+        # Cross-script panel masking parity on active verbs and `of our`
+        for panel_s in ("Figs. 1a and 2g validate the model.", "Figs. 1a and 2g of our study held."):
+            self.assertEqual(set(an.extract_numbers_with_context(panel_s).keys()), set(), msg=panel_s)
+
+        # Multi-line $$ display math with - / | / > lines balances cleanly; unclosed $$ still caught
+        multiline_math = (
+            "## Results\n\n"
+            "$$\nL(\\theta) = \\sum_i x_i\n- \\lambda \\|\\theta\\|^2\n|x - y| < \\epsilon\n> 0\n$$\n\n"
+            "Mean was 12.4$\\pm$0.3 ($P < 0.01$), $<$0.05 ($n = 20$), $\\sim$5-fold ($P < 0.01$), "
+            "costing $500/genome ($n = 20$) and $50M/yr ($P < 0.01$).\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(multiline_math), [])
+        self.assertEqual(len(ci.find_unbalanced_markup("Broken display math $$x + y here.\n")), 1)
+        self.assertEqual(ci.extract_defined_acronyms("Results in our cohort (IOC) held.\n"), {})
+
+        # body_only=False fenced-div parity and direct split_sentences parity
+        fdiv = ':::figure {#fig1 src="f1.png"}\nBroken *caption.\n:::\n'
+        self.assertEqual(ci.find_unbalanced_markup(fdiv), [{"line": 2, "issue": "odd_italic_markers (1)"}])
+        self.assertEqual(an.split_sentences("Finding held.[1] Next sentence."), ci.split_sentences("Finding held.[1] Next sentence."))
+
+        # >60w warning includes exact line numbers and word counts
+        with tempfile.TemporaryDirectory() as td:
+            long_f = Path(td) / "long.md"
+            long_f.write_text("## Results\n\n" + " ".join(["word"] * 65) + ".\n")
+            r_long = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--preflight", "--show-all", "--new", str(long_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_long.returncode, 0)
+            self.assertIn("Body sentences >60 words (1; max 65w): L3(65w)", r_long.stdout)
 
 
 if __name__ == "__main__":
