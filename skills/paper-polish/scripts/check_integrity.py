@@ -44,18 +44,26 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
 # Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, uppercase/subpanel lists, Oxford commas)
-# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold` while supporting `1A`, `1a–c`, `1a,b`, `S1a–c`.
-# `_XCONT_OK` stops plural `,`/`and` continuations from swallowing unrelated countable-noun clauses (`and 20 cohorts`).
-_XID = r"S?\d+(?:[A-Za-z](?:(?:[–\-][A-Za-z]|,[A-Za-z])+)?(?![0-9A-Za-z%×]|\.\d|-fold\b)|(?![0-9A-Za-z%×]|\.\d|-fold\b))"
+# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold` while supporting `1A`, `1a–c`, `1a,b`, `1a, b`, `S1a–c`.
+# `_XCONT_OK` stops plural `,`/`and` continuations from swallowing unrelated countable-noun clauses (`and 20 cohorts`, `and 20 independent cohorts`, `and 20x coverage`).
+_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|,\s*[A-Za-z](?![A-Za-z]))"
+_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-fold\b)|(?![0-9A-Za-z%×]|\.\d|-fold\b))"
+_XCONT_ADJ = (
+    r"independent|additional|extra|total|distinct|unique|paired|matched|pooled|held-out|unseen|"
+    r"external|primary|human|adult|healthy|cancer|tumor|tumour|clinical|control|biological|"
+    r"technical|random|selected|tested|measured|evaluated|filtered|cleaned|significant|top|"
+    r"bottom|first|last|other|more|new|different|separate|parallel|consecutive"
+)
 _XCONT_BLOCK_NOUNS = (
     r"cohorts?|samples?|donors?|patients?|cells?|variants?|sites?|loci|locus|genes?|peaks?|"
     r"studies|study|models?|blocks?|rows?|pairs?|tracks?|chromosomes?|tissues?|datasets?|lines?|"
     r"tumours?|tumors?|assays?|controls?|individuals?|subjects?|replicates?|experiments?|cases?|"
     r"trials?|features?|markers?|snps?|snvs?|indels?|reads?|hits?|tests?|mutations?|clusters?|"
     r"groups?|classes?|types?|points?|years?|months?|days?|hours?|minutes?|seconds?|events?|"
-    r"elements?|regions?|proteins?|species|strains?|isolates?|phyla|clades?|fold|bp|kb|Mb|Gb|pp"
+    r"elements?|regions?|proteins?|species|strains?|isolates?|phyla|clades?|fold|bp|kb|Mb|Gb|pp|"
+    r"coverage|depth|enrichment|increase|decrease|reduction|gain|loss|speedup|faster|higher|lower"
 )
-_XCONT_OK = rf"(?!\s+(?:{_XCONT_BLOCK_NOUNS})\b)"
+_XCONT_OK = rf"(?!\s+(?:(?:{_XCONT_ADJ})\s+){{0,2}}(?:{_XCONT_BLOCK_NOUNS})\b)"
 XREF_PLURAL_RE = re.compile(
     r"\b("
     r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
@@ -77,14 +85,16 @@ XREF_SINGULAR_RE = re.compile(
 
 # Acronym definitions inside () or []:
 # Matches (AUC), (AUCs; +0.138), (FDR: 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs),
-# (qPCR 90.1), (SuRE), (RNA-seq), (ChIP-seq), (Hi-C), (LoF), (CpG), (IgG), (Treg), (CRISPRi), (RNAi)
+# (qPCR 90.1), (SuRE), (RNA-seq), (ChIP-seq), (Hi-C), (LoF), (GoF), (CpG), (IgG), (Treg),
+# (CRISPRi), (CRISPRa), (RNAi), (t-SNE), (GTEx), (PCoA)
 MIXED_ACR_DEF_RE = re.compile(
     r"[\(\[]"
     r"("
-    r"[a-z]{1,4}[A-Z][A-Za-z0-9\-]{1,10}s?"
+    r"[a-z]{1,4}-?[A-Z][A-Za-z0-9\-]{1,10}s?"
     r"|[A-Z][a-z]{1,2}-?[A-Z][A-Za-z0-9\-]{0,8}s?"
+    r"|[A-Z]{2,5}[a-z]{1,2}(?:[A-Z][A-Za-z0-9\-]{0,5})?"
     r"|T(?:regs?|h\d+)"
-    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s|i)?"
+    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s|i|a)?"
     r"|[A-Z]/[A-Z]"
     r"|[A-Z]{2,5}\d+"
     r")"
@@ -651,7 +661,7 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
 
 
 SUPP_FIG_HEADING_RE = re.compile(
-    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|Fig\.?\s*S\d+)\b",
+    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|(?:Fig\.?|Figure)\s*S\d+)\b",
     re.IGNORECASE,
 )
 
@@ -702,6 +712,100 @@ def _clean_for_acronyms(text: str) -> str:
     return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), t)
 
 
+_ACR_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "to", "for", "by", "with", "from", "at",
+    "as", "and", "or", "is", "are", "was", "were", "be", "this", "that", "these",
+    "those", "its", "their", "our", "each", "all", "into", "over", "via", "per",
+    "we", "they", "it",
+})
+_LATIN_IN_NEXT = frozenset({"situ", "vitro", "vivo", "silico", "utero", "planta", "ovo", "nucleo"})
+
+
+def _valid_acr_start(prev_words: list[str], start_wi: int, letters: list[str]) -> bool:
+    """Allow starting an expansion on any content word, leading `the` for >=4-letter acronyms, or Latin `in <X>`."""
+    w = prev_words[start_wi]
+    if w not in _ACR_STOPWORDS:
+        return True
+    if w == "the" and len(letters) >= 4:
+        return True
+    if w == "in" and start_wi + 1 < len(prev_words) and prev_words[start_wi + 1] in _LATIN_IN_NEXT:
+        return True
+    return False
+
+
+def _distinct_prefix_assign(segs: list[str], words: list[str]) -> bool:
+    """Return True iff each segment in `segs` can match `w.startswith(seg)` on a distinct word index."""
+    if len(segs) > len(words):
+        return False
+    cands = [[i for i, w in enumerate(words) if w.startswith(seg)] for seg in segs]
+    if any(not c for c in cands):
+        return False
+    order = sorted(range(len(segs)), key=lambda k: len(cands[k]))
+    used: set[int] = set()
+
+    def backtrack(idx: int) -> bool:
+        if idx == len(order):
+            return True
+        for wi in cands[order[idx]]:
+            if wi not in used:
+                used.add(wi)
+                if backtrack(idx + 1):
+                    return True
+                used.remove(wi)
+        return False
+
+    return backtrack(0)
+
+
+def _best_ordered_match(
+    words: list[str],
+    start_wi: int,
+    letters: list[str],
+    require_first_initial: bool = True,
+) -> tuple[int, int, int, int] | None:
+    """
+    Find an ordered subsequence match of `letters` in `words[start_wi:]` maximizing
+    `(content_init_hits, distinct_words, last_wi, last_was_init)`.
+    Returns None if not all `letters` can be matched in order.
+    """
+    if require_first_initial and not words[start_wi].startswith(letters[0]):
+        return None
+    n_let = len(letters)
+    n_words = len(words)
+    memo: dict[tuple[int, int, int], tuple[int, int, int, int] | None] = {}
+
+    def dfs(li: int, wi: int, ci: int) -> tuple[int, int, int, int] | None:
+        if li == n_let:
+            return (0, 0, -1, 0)
+        if wi >= n_words:
+            return None
+        key = (li, wi, ci)
+        if key in memo:
+            return memo[key]
+        best: tuple[int, int, int, int] | None = None
+        w = words[wi]
+        if li == 0 and require_first_initial:
+            pos = 0 if (ci == 0 and w.startswith(letters[0])) else -1
+        else:
+            pos = w.find(letters[li], ci)
+        if pos != -1:
+            sub = dfs(li + 1, wi, pos + 1)
+            if sub is not None:
+                add_cinit = 1 if (pos == 0 and w not in _ACR_STOPWORDS) else 0
+                add_word = 1 if ci == 0 else 0
+                last_wi = wi if sub[2] == -1 else sub[2]
+                last_init = (1 if pos == 0 else 0) if sub[2] == -1 else sub[3]
+                best = (sub[0] + add_cinit, sub[1] + add_word, last_wi, last_init)
+        if not (li == 0 and require_first_initial) and wi + 1 < n_words:
+            sub2 = dfs(li, wi + 1, 0)
+            if sub2 is not None and (best is None or sub2 > best):
+                best = sub2
+        memo[key] = best
+        return best
+
+    return dfs(0, start_wi, 0)
+
+
 def extract_defined_acronyms(text: str) -> dict[str, int]:
     """Return acronym -> character offset of earliest parenthetical definition in prose."""
     clean = _clean_for_acronyms(text)
@@ -717,10 +821,16 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
             continue
         # Require an ordered character match against the preceding expansion phrase so
         # non-defining parentheticals like "the aligner (BLAST)" or "(RMSD <= 0.5)" are not
-        # misread as acronym definitions, while supporting initialisms, syllabic acronyms
-        # (`snATAC`, `SuRE`, `BRCA`), and hyphenated forms (`RNA-seq`, `CRISPR-Cas9`).
+        # misread as acronym definitions, while supporting initialisms, stopword-containing
+        # acronyms (`LOD`, `TCGA`, `IBD`, `ISH`, `ANOVA`), syllabic acronyms (`snATAC`, `SuRE`,
+        # `BRCA`, `GTEx`, `PCoA`), and hyphenated forms (`RNA-seq`, `CRISPR-Cas9`, `t-SNE`).
         closer = clean[m.end():m.end() + 1]
-        base = re.sub(r"(?:ases|s)$", "", acr) if len(acr) >= 4 else acr
+        if len(acr) >= 4:
+            base = re.sub(r"(?:ases|s)$", "", acr)
+        elif len(acr) == 3 and acr.endswith("s") and acr[-2].isupper():
+            base = acr[:-1]
+        else:
+            base = acr
         letters = [ch.lower() for ch in base if ch.isalpha()]
         prev_words = [w.lower() for w in re.findall(r"[A-Za-z]+", prefix)][-8:]
         if not letters or not prev_words:
@@ -731,7 +841,7 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
                 continue
             matched = False
             for start_wi, sw in enumerate(prev_words):
-                if not sw.startswith(letters[0]):
+                if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
                     continue
                 li = 1
                 used_words = {start_wi}
@@ -757,16 +867,12 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
                 continue
         else:
             # Plain `(ACR)`: reject non-defining parentheticals (`by the sequence aligner (BLAST)`,
-            # `public consortium data (ENCODE)`, `on an unseen cohort (AUC)`, `standard threshold (FDR)`)
-            # while keeping genuine initialisms, reversed immune labels (`regulatory T (Treg)`, `central memory CD4+ T (TCM)`),
-            # literal-prefix phrases (`the WASP2 pipeline (WASP2)`), and syllabic/hyphenated forms (`Hi-C`, `SuRE`, `ChIP-seq`).
-            stopwords = {
-                "a", "an", "the", "of", "in", "on", "to", "for", "by", "with", "from", "at",
-                "as", "and", "or", "is", "are", "was", "were", "be", "this", "that", "these",
-                "those", "its", "their", "our", "each", "all", "into", "over", "via", "per",
-                "we", "they", "it",
-            }
-            content_words = [w for w in prev_words if w not in stopwords]
+            # `public consortium data (ENCODE)`, `on an unseen cohort (AUC)`, `standard threshold (FDR)`,
+            # `deep learning methods (LLM)`, `standard statistical tests (TSS)`) while keeping genuine
+            # initialisms (including internal-stopword forms `LOD`/`IBD`/`GOF`/`ANOVA`, `The ... (TCGA)`,
+            # Latin `in situ/vitro (ISH/IVF)`), reversed immune labels (`Treg`/`TCM`/`TEM`),
+            # literal-prefix phrases (`the WASP2 pipeline (WASP2)`), and syllabic/hyphenated forms (`Hi-C`, `SuRE`, `GTEx`, `PCoA`, `t-SNE`).
+            content_words = [w for w in prev_words if w not in _ACR_STOPWORDS]
             if not content_words:
                 continue
             # 1. Exact/stem token already present in preceding content words (e.g. `WASP2 ... (WASP2)`, `CRISPR-... (CRISPR-Cas9)`)
@@ -775,63 +881,73 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
                 len(p) >= 4 and any(w.startswith(p) for w in content_words) for p in acr_parts
             )
             if not literal_hit:
-                # 2. Count distinct content-word initial matches against acronym letters (multiset-capped)
-                rem_letters = list(letters)
-                init_hits = 0
-                for w in content_words:
-                    if w[0] in rem_letters:
-                        rem_letters.remove(w[0])
-                        init_hits += 1
-                # 3. Ordered character match across content words (preferring word initials)
-                joined_content = " ".join(content_words)
-                ord_li = 0
-                pos = 0
-                ord_words: set[int] = set()
-                wi = 0
-                ci = 0
-                while ord_li < len(letters) and wi < len(content_words):
-                    w = content_words[wi]
-                    found_p = w.find(letters[ord_li], ci)
-                    if found_p != -1:
-                        ord_words.add(wi)
-                        ord_li += 1
-                        ci = found_p + 1
-                    else:
-                        wi += 1
-                        ci = 0
-                first_upper = next((ch.lower() for ch in base if ch.isupper()), letters[0])
-                first_init_ok = any(w[0] in (letters[0], first_upper) for w in content_words)
-                # Accept if:
-                # (a) Strong initialism: first letter/first-upper anchors a content-word initial, >=2 distinct
-                #     content-word initials match, and nearly all letters appear in content words (all if len<=3, >=n-1 if len>=4);
-                #     OR all letters match distinct content-word initials (handles reversed `regulatory T (Treg)` / `central memory T (TCM)`).
-                # (b) Syllabic/hyphenated match: all letters appear in order across >=2 content words, last letter
-                #     is in the last 2 content words, and an uppercase letter anchors a content-word initial (`Hi-C`, `SuRE`, `BRCA`, `gnomAD`).
-                all_in_content = all(ch in joined_content for ch in letters)
-                req_ord = len(letters) if len(letters) <= 3 else len(letters) - 1
-                strong_init = (
-                    first_init_ok
-                    and init_hits >= min(len(letters), 2)
-                    and (ord_li >= req_ord or (init_hits >= min(len(letters), 3) and all_in_content) or (len(letters) == 3 and init_hits == 3))
-                )
-                rev_segs = [seg.lower() for seg in re.findall(r"[A-Z][a-z]*", base)]
-                if len(rev_segs) == 1 and len(base) >= 3 and base[0].isupper() and base[1:].islower():
-                    rev_segs = [base[0].lower(), base[1:].lower()]
-                reversed_prefix = (
-                    first_init_ok
-                    and init_hits >= 2
-                    and len(rev_segs) >= 2
-                    and all(any(w.startswith(seg) for w in content_words) for seg in rev_segs)
-                )
-                upper_anchors = {ch.lower() for ch in base if ch.isupper()}
-                syllabic_ok = (
-                    ord_li == len(letters)
-                    and len(ord_words) >= min(len(letters), 2)
-                    and any(letters[-1] in w for w in content_words[-2:])
-                    and (not base.isupper() or init_hits >= 2)
-                    and (first_init_ok or (("-" in acr) and any(w[0] in upper_anchors for w in content_words)))
-                )
-                if not (strong_init or reversed_prefix or syllabic_ok):
+                # 2. Ordered word-initial initialism across `prev_words` (allowing internal stopwords, leading `the` for len>=4, Latin `in X`)
+                ordered_init_ok = False
+                for start_wi, sw in enumerate(prev_words):
+                    if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
+                        continue
+                    li = 0
+                    c_inits = 0
+                    last_wi = start_wi
+                    for wi in range(start_wi, len(prev_words)):
+                        if li < len(letters) and prev_words[wi][0] == letters[li]:
+                            if prev_words[wi] not in _ACR_STOPWORDS:
+                                c_inits += 1
+                            last_wi = wi
+                            li += 1
+                    if (
+                        li == len(letters)
+                        and c_inits >= min(len(letters), 2)
+                        and last_wi >= len(prev_words) - 2
+                        and (sw != "the" or (c_inits >= len(letters) - 1 and last_wi == len(prev_words) - 1))
+                    ):
+                        ordered_init_ok = True
+                        break
+
+                # 3. Ordered syllabic/portmanteau/hyphenated match anchored at a valid starting word initial
+                syllabic_ok = False
+                if not ordered_init_ok:
+                    for start_wi, sw in enumerate(prev_words):
+                        if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
+                            continue
+                        res = _best_ordered_match(prev_words, start_wi, letters, require_first_initial=True)
+                        if res is None:
+                            continue
+                        c_inits, d_words, last_wi, last_init = res
+                        if d_words < min(len(letters), 2) or c_inits < 2 or last_wi < len(prev_words) - 2:
+                            continue
+                        if sw == "the" and not (c_inits >= 3 and last_wi == len(prev_words) - 1):
+                            continue
+                        if base.isupper() and len(letters) <= 3:
+                            # Tight 2-word syllabic allowance for 3-letter all-caps (`DNA`, `RNA`, `ATP`, `PGS`, `IQR`)
+                            if start_wi < len(prev_words) - 2:
+                                continue
+                            if last_init == 0 and prev_words[last_wi].endswith("s") and letters[-1] == "s":
+                                continue
+                        syllabic_ok = True
+                        break
+                    # Hyphenated mixed-case fallback (`chromosome conformation capture (Hi-C)`)
+                    if not syllabic_ok and "-" in acr and not base.isupper():
+                        upper_anchors = {ch.lower() for ch in base if ch.isupper()}
+                        if any(w[0] in upper_anchors for w in content_words):
+                            res = _best_ordered_match(content_words, 0, letters, require_first_initial=False)
+                            if res is not None and res[1] >= min(len(letters), 2) and res[2] >= len(content_words) - 2:
+                                syllabic_ok = True
+
+                # 4. Reversed immune-cell labels (`regulatory T (Treg)`, `central memory CD4+ T (TCM)`, `effector memory CD8+ T (TEM)`)
+                reversed_prefix = False
+                if not ordered_init_ok and not syllabic_ok:
+                    rev_segs = [seg.lower() for seg in re.findall(r"[A-Z][a-z]*", base)]
+                    if len(rev_segs) == 1 and len(base) >= 3 and base[0].isupper() and base[1:].islower():
+                        rev_segs = [base[0].lower(), base[1:].lower()]
+                    if (
+                        len(rev_segs) >= 2
+                        and (not base.isupper() or rev_segs[0] in content_words)
+                        and _distinct_prefix_assign(rev_segs, content_words)
+                    ):
+                        reversed_prefix = True
+
+                if not (ordered_init_ok or syllabic_ok or reversed_prefix):
                     continue
         defs.setdefault(acr, m.start())
     return defs
@@ -910,7 +1026,7 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
     new_def_variants = set()
     for a in new_defs:
         new_def_variants.update(acr_variants(a))
-    new_clean = INLINE_CODE_RE.sub(" ", strip_non_prose(new_text))
+    new_clean = _clean_for_acronyms(new_text)
 
     lost_definitions = []
     for acr in sorted(set(old_defs) - set(new_defs)):

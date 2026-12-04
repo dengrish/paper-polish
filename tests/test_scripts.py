@@ -806,6 +806,155 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(len(ci_paras), 2)
         self.assertEqual(ci.find_used_before_defined(doc_m6, ci.extract_defined_acronyms(doc_m6)), [])
 
+    def test_v113_acronyms_stopword_parity_false_positives_and_refs_strip(self):
+        # Bug 1a: plain `(ACR)` definitions with stopwords must match value-bearing `(ACR = ...)`
+        # so lifting stats out of `(LOD = 5 ng/mL)` -> `(LOD)` or `(TCGA, n = 500)` -> `(TCGA)` never false-blocks
+        old_lift = (
+            "## Results\n\n"
+            "The limit of detection (LOD = 5 ng/mL) and The Cancer Genome Atlas (TCGA, n = 500) matched.\n"
+            "Both LOD and TCGA held across cohorts.\n"
+        )
+        new_lift = (
+            "## Results\n\n"
+            "The limit of detection (LOD) and The Cancer Genome Atlas (TCGA) matched.\n"
+            "Both LOD and TCGA held across cohorts.\n"
+        )
+        acr_lift = ci.check_acronyms(old_lift, new_lift)
+        self.assertEqual(acr_lift["lost_definitions_still_used"], [])
+        self.assertEqual(acr_lift["used_before_defined"], [])
+
+        # Plain stopword-containing & newly supported bio/stats acronyms
+        pos_cases = [
+            ("limit of detection (LOD)", "LOD"),
+            ("limit of quantification (LOQ)", "LOQ"),
+            ("The Cancer Genome Atlas (TCGA)", "TCGA"),
+            ("identity by descent (IBD)", "IBD"),
+            ("identity by state (IBS)", "IBS"),
+            ("in situ hybridization (ISH)", "ISH"),
+            ("in vitro fertilization (IVF)", "IVF"),
+            ("gain of function (GoF)", "GoF"),
+            ("gain of function (GOF)", "GOF"),
+            ("loss of function (LOF)", "LOF"),
+            ("quality of life (QOL)", "QOL"),
+            ("standard of care (SOC)", "SOC"),
+            ("degrees of freedom (DOF)", "DOF"),
+            ("time of flight (TOF)", "TOF"),
+            ("mechanism of action (MOA)", "MOA"),
+            ("multiplicity of infection (MOI)", "MOI"),
+            ("center of mass (COM)", "COM"),
+            ("analysis of variance (ANOVA)", "ANOVA"),
+            ("t-distributed stochastic neighbor embedding (t-SNE)", "t-SNE"),
+            ("Genotype-Tissue Expression (GTEx)", "GTEx"),
+            ("principal coordinates analysis (PCoA)", "PCoA"),
+            ("CRISPR activation (CRISPRa)", "CRISPRa"),
+            ("regulatory T (Treg)", "Treg"),
+            ("central memory CD4+ T (TCM)", "TCM"),
+            ("effector memory CD8+ T (TEM)", "TEM"),
+            ("deoxyribonucleic acid (DNA)", "DNA"),
+            ("polygenic score (PGS)", "PGS"),
+            ("interquartile range (IQR)", "IQR"),
+        ]
+        for phrase, expected in pos_cases:
+            defs = ci.extract_defined_acronyms(f"We evaluated {phrase} across cohorts.\n")
+            self.assertIn(expected, defs, msg=phrase)
+
+        # Bug 1b: non-defining parentheticals must NOT produce false acronym definitions
+        neg_cases = [
+            "We evaluated on public consortium data (ENCODE) across cell lines.",
+            "We ran standard statistical tests (TSS) on peaks.",
+            "We used deep learning methods (LLM) for prediction.",
+            "We evaluated on an unseen cohort (AUC).",
+            "We evaluated on an unseen cohort (AUC = 0.85).",
+            "We ran a standard statistical test (ANOVA).",
+            "We analyzed data from the cancer cohort (TCGA).",
+            "We filtered peaks from a standard threshold (FDR).",
+            "We ran a test on human tissues (HTS).",
+        ]
+        for s in neg_cases:
+            self.assertEqual(ci.extract_defined_acronyms(s), {}, msg=s)
+
+        # Bug 5: check_acronyms must strip ## References so removed body acronyms in paper titles do not false-block
+        old_ref = (
+            "## Results\n\n"
+            "Genome-wide association study (GWAS) scores were computed.\n\n"
+            "## References\n\n"
+            "1. Smith. GWAS of human height (2024).\n"
+        )
+        new_ref = (
+            "## Results\n\n"
+            "Association scores were computed.\n\n"
+            "## References\n\n"
+            "1. Smith. GWAS of human height (2024).\n"
+        )
+        self.assertEqual(ci.check_acronyms(old_ref, new_ref)["lost_definitions_still_used"], [])
+
+    def test_v113_spaced_subpanels_units_uppercase_X_and_xref_guards(self):
+        # Bug 2a: Nature-style spaced comma subpanel lists keep all figure numbers in check_integrity
+        for s, exp in [
+            ("Figs. 1a, b and 2a", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1a, b, and 2c", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1a–c, e and 2a–d", {"Fig. 1", "Fig. 2"}),
+            ("Extended Data Figs. 1a, b and 2c", {"Extended Data Fig. 1", "Extended Data Fig. 2"}),
+            ("Supplementary Figs. S1a, b and S2c", {"Supplementary Fig. 1", "Supplementary Fig. 2"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+
+        # Bug 2b: audit_numbers masks subpanel lists and letterless-first plurals without leaking 2g/2h/2B or real measurements
+        def toks(s: str) -> list:
+            return [t for t, occs in an.extract_numbers_with_context(s).items() for _ in occs]
+
+        self.assertEqual(toks("See Figs. 1a, b and 2g."), [])
+        self.assertEqual(toks("See Figs. 1a,b and 2h."), [])
+        self.assertEqual(toks("See Figs. 1a–c, e and 2a–d."), [])
+        self.assertEqual(toks("See Extended Data Figs. 1a, b and 2g."), [])
+        self.assertEqual(toks("See Figs. 1 and 2g."), ["1"])
+        self.assertEqual(toks("See Fig. 1 and Fig. 2g."), ["1"])
+        self.assertEqual(toks("See Tables 1 and 2B."), ["1"])
+        self.assertEqual(toks("See Figs. 1g-2."), ["2"])
+        self.assertEqual(toks("See Figs. 1-2h."), ["1"])
+        # Real gram measurements after a comma must NOT be masked as panels
+        self.assertEqual(toks("As shown in Fig. 1, 20g of sample was weighed."), ["1", "20g"])
+        self.assertEqual(toks("As shown in Figs. 1–3, 20g of protein was purified."), ["1", "3", "20g"])
+
+        # Bug 3: Nature-style lowercase liter units (`ml`, `ul`, `µl`, `ng/ml`, `mg/dl`) + µ lookahead
+        self.assertEqual(
+            toks("Added 10ml, 10ul, 10µl, 10μl, 10ng/ml, and 50mg/dl."),
+            ["10ml", "10ul", "10µl", "10µl", "10ng/ml", "50mg/dl"],
+        )
+        self.assertEqual(toks("Unlisted 10µCi must not strip unit."), [])
+        self.assertEqual(an.split_unit("10ng/ml"), ("10", "ng/ml"))
+        self.assertEqual(an.split_unit("50mg/dl"), ("50", "mg/dl"))
+        self.assertEqual(an.split_unit("10µl"), ("10", "µl"))
+
+        # Bug 4: uppercase `X` in LaTeX / Unicode scientific notation
+        self.assertEqual(toks("P = 2X10^{-5} and 2X10⁻⁵."), ["2e-5", "2e-5"])
+
+        # Bug 6a: `## Figure S1` / `**Figure S1.**` sets supp_has_figs = True
+        supp_fig_s = "## Figure S1\nCaption.\n"
+        self.assertEqual(
+            ci.find_missing_supp_targets(ci.extract_xref_bases("See Figs. S1 and S2."), supp_fig_s),
+            ["Supplementary Fig. 2"],
+        )
+        supp_fig_s_bold = "**Figure S1.** Caption.\n"
+        self.assertEqual(
+            ci.find_missing_supp_targets(ci.extract_xref_bases("See Fig. S1 and Fig. S2."), supp_fig_s_bold),
+            ["Supplementary Fig. 2"],
+        )
+
+        # Bug 6b: count-modifying adjectives & coverage/rate nouns blocked in plural xref continuation
+        self.assertEqual(
+            ci.extract_xref_bases("See Supplementary Tables 1–3 and 20 independent cohorts."),
+            {"Supplementary Table 1", "Supplementary Table 2", "Supplementary Table 3"},
+        )
+        self.assertEqual(
+            ci.extract_xref_bases("See Figs. 1–3 and 20x coverage."),
+            {"Fig. 1", "Fig. 2", "Fig. 3"},
+        )
+        self.assertEqual(
+            ci.extract_xref_bases("See Supplementary Tables 1 and 2 include all cohorts."),
+            {"Supplementary Table 1", "Supplementary Table 2"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

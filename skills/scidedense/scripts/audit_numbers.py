@@ -38,30 +38,30 @@ SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²�
 SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[-+]?\d+\}?")
 
 # Normalize Unicode superscript exponents & LaTeX braces on base 10
-# (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2x10⁻⁵ -> 2x10^-5, 2\times10^{-5} -> 2×10^-5)
+# (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2x10⁻⁵ -> 2x10^-5, 2X10^{-5} -> 2X10^-5, 2\times10^{-5} -> 2×10^-5)
 LATEX_TIMES_RE = re.compile(r"\\times(?![A-Za-z])")
-LATEX_TEN_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10\^\{([-+]?\d+)\}")
-TEN_UNICODE_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+LATEX_TEN_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10\^\{([-+]?\d+)\}")
+TEN_UNICODE_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
 
-# Unit suffixes (longest first; supports SI units and strictly SI/rate slash denominators like ng/mL, mg/kg, x/day)
-_SIMPLE_UNIT = r"(?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
-_DENOM_UNIT = r"(?:[kcdmunpfµ][gLmMsV]|[gLmMsVhK]|mol|min|hr|day|wk|yr|bp|kb|Mb|Gb)"
+# Unit suffixes (longest first; supports SI units including Nature-style lowercase `ml`/`µl`/`dl` and slash denominators)
+_SIMPLE_UNIT = r"(?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLlmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
+_DENOM_UNIT = r"(?:[kcdmunpfµ][gLlmMsV]|[gLlmMsVhK]|mol|min|hr|day|wk|yr|bp|kb|Mb|Gb)"
 _UNIT_ALT = rf"(?:{_SIMPLE_UNIT}(?:/{_DENOM_UNIT})?)"
 
 # Matches standalone numeric literals including bare 10^b, a×10^b, aeb, leading-dot decimals (.05, -.12),
-# percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 100ng/mL, 24.9pp, 25X).
-# Lookahead `(?!(?:[A-Za-z0-9_]|\.\d))` prevents decimal truncation on unlisted units while allowing `10.` at sentence end.
+# percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 100ng/mL, 10ng/ml, 10µl, 24.9pp, 25X).
+# Lookahead `(?!(?:[A-Za-z0-9_µ]|\.\d))` prevents decimal truncation on unlisted units while allowing `10.` at sentence end.
 SCI_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:"
     rf"(?:[-+])?10\^[-+]?\d+{_UNIT_ALT}?"
     rf"|(?:[-+])?(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
     r")"
-    r"(?!(?:[A-Za-z0-9_]|\.\d))"
+    r"(?!(?:[A-Za-z0-9_µ]|\.\d))"
 )
 
 UNIT_SUFFIX_RE = re.compile(
-    rf"((?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])(?:/{_DENOM_UNIT})?)$"
+    rf"((?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLlmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])(?:/{_DENOM_UNIT})?)$"
 )
 
 CITATION_BRACKET_RE = re.compile(r"\[\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*\](?!\()")
@@ -114,11 +114,20 @@ NON_BODY_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
-_PANEL_TOK = r"S?\d+[A-Za-z](?:[–\-][A-Za-z])?"
-PANEL_XREF_RE = re.compile(
-    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs?\.?|Figures?|Tables?)\s+"
-    rf"{_PANEL_TOK}(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*{_PANEL_TOK})*\b"
+_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|,\s*[A-Za-z](?![A-Za-z]))"
+_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d)"
+_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d)"
+_ANY_XREF_TOK = rf"(?:{_PANEL_TOK}|{_PLAIN_XREF_TOK})"
+_PANEL_UNIT_GUARD = r"(?!\s+(?:of|per|cells?|reads?|samples?|patients?|donors?|variants?|sites?|genes?|peaks?|cohorts?|later|ago)\b)"
+_PANEL_XREF_PLURAL_RE = re.compile(
+    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs\.?|Figures|Tables)\s+"
+    rf"{_ANY_XREF_TOK}(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*{_ANY_XREF_TOK}{_PANEL_UNIT_GUARD})*"
 )
+_PANEL_XREF_SINGULAR_RE = re.compile(
+    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Fig\.?|Figure|Table)\s+"
+    rf"{_PANEL_TOK}(?:\s*[–\-]\s*{_PANEL_TOK})?"
+)
+_PANEL_TOK_MASK_RE = re.compile(rf"(?:[–\-]\s*)?{_PANEL_TOK}(?:\s*[–\-])?")
 DECADE_AGE_RE = re.compile(
     r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
     re.IGNORECASE,
@@ -230,6 +239,18 @@ def _normalize_dashes_for_numbers(text: str) -> str:
     return t.replace("–", " ")
 
 
+def _mask_panel_xrefs(text: str) -> str:
+    """Mask panel-lettered figure/table tokens (`1a, b`, `2g`, `2B`) inside singular and plural cross-refs without leaking units."""
+    def _repl(m: re.Match) -> str:
+        span = m.group(0)
+        if not re.search(r"\d[A-Za-z]", span):
+            return span
+        return _PANEL_TOK_MASK_RE.sub(" ", span)
+
+    t = _PANEL_XREF_PLURAL_RE.sub(_repl, text)
+    return _PANEL_XREF_SINGULAR_RE.sub(_repl, t)
+
+
 def preprocess_for_numbers(text: str) -> str:
     """Strip YAML frontmatter, HTML comments, ## References, code fences, URLs, citations, panel IDs, and symbol-superscripts."""
     t = strip_yaml_and_comments(text)
@@ -238,7 +259,7 @@ def preprocess_for_numbers(text: str) -> str:
     t = strip_urls_and_links(t)
     t = _strip_citations_preserving_intervals(t)
     t = LATEX_CITE_RE.sub("", t)
-    t = PANEL_XREF_RE.sub(" ", t)
+    t = _mask_panel_xrefs(t)
     t = DECADE_AGE_RE.sub(" ", t)
     t = LATEX_TIMES_RE.sub("×", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
