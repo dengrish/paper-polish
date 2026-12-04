@@ -170,9 +170,12 @@ numeric, sign, entity, claim-strength, citation/ref, or dropped-control error),
 churn to revert, or skill regression), or **`MINOR`**.
 
 #### Fix, Revert & Re-Verify (Max 2 Iterations)
-Fix every `BLOCKER`/`MAJOR` (revert over-trimmed/churned hunks to baseline),
-re-run Layer A, and re-check patched hunks in Layer B (max **2 iterations**;
-surface remaining ambiguities concisely), then run `rm -rf <run_tmp>`.
+Before applying Pass 4 patches, confirm the draft has not changed externally
+since Layer A ran (e.g. via `sha256sum`); if it changed, stop and report rather
+than patching a stale diff. Fix every `BLOCKER`/`MAJOR` (revert over-trimmed/churned
+hunks to baseline), re-run Layer A, and re-check patched hunks in Layer B (max
+**2 iterations**; surface remaining ambiguities concisely), then run
+`rm -rf <run_tmp>`.
 
 ## Final Report Format
 

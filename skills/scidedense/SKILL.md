@@ -29,13 +29,18 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
    Methods section, verified by [scripts/audit_numbers.py](./scripts/audit_numbers.py).
    Never collapse distinct thresholds, estimators, or tests under one shared
    modifier or `(*P* = ...)` / `[CI]`, and never replace a concrete contrast
-   with vague filler that drops the comparator.
+   with vague filler that drops the comparator. Relocate Rule-2 stats or split
+   sentences cleanly—never cosmetically unwrap Rule-1 parentheticals (e.g.
+   `(0/74)`, `(−25.56 bp)`, `(0/15)`, `(14/16 clades)`) into inline prose or
+   invent ranking/glue adjectives (`led by`, `approaching`) just to lower paren
+   counts.
 3. **Preserve voice, acronyms, en dashes, spelling, and citations.** Do not add
    em dashes, AI staging, passive clutter, or `>60w` sentences; keep en dashes
    (`–`) and existing UK/US spelling. If a relocated parenthetical holds an
    acronym's **first expansion**, move that expansion to its first remaining
-   Main-Text occurrence. Keep inline citations attached to the remaining sentence
-   so citation order stays unbroken.
+   Main-Text occurrence, and do not strip shorthand/backticked symbols still
+   referenced in Figure Legends. Keep inline citations attached to the remaining
+   sentence so citation order stays unbroken.
 4. **Idempotency.** Edit only on absolute density triggers—never a percentage
    cut quota. Never relocate Rule-1 Keep numbers just to shorten further; zero
    edits on a lean draft is success.
@@ -50,7 +55,10 @@ Evaluate each parenthetical and numeric expression in Main Text in order:
 - **Direct contrast pairs** showing direction and magnitude (`64.2% vs. 41.8%`,
   `18 of 20 vs. 5 of 20`).
 - **Falsification, caveats, and null bounds** (`0 of 12`, `*P* = 0.41 NS`,
-  borderline 95% CI without *P*, selection baselines, scope/protocol qualifiers).
+  borderline *P*-values in `0.05–0.10`, primary-threshold null *P*-values,
+  sub-chance failure ranges, per-unit caveats such as per-phage medians,
+  headline range endpoints, borderline 95% CI without *P*, selection baselines,
+  scope/protocol qualifiers).
 - **One explicit pointer** per de-densified paragraph to the exact Supplementary
   Note or Table holding its relocated values.
 
@@ -74,9 +82,11 @@ Evaluate each parenthetical and numeric expression in Main Text in order:
 ## Absolute Density Triggers & Stopping Rule
 
 Edit a paragraph only when it hits a trigger below (or exceeds a journal word cap):
-- **Parenthetical pile-up:** `≥ 4` parentheticals in one sentence (Pre-Flight
-  threshold), `≥ 3` stacked statistical parentheticals / nested `[...]` beyond a
-  first acronym/CI definition, or `> 1.85` parentheticals/sentence in a section.
+- **Parenthetical pile-up:** `≥ 4` content parentheticals in one sentence
+  (Pre-Flight threshold, excluding standalone acronym definitions and pure
+  Fig/Table/Note pointers), `≥ 3` stacked statistical parentheticals / nested
+  `[...]` beyond a first acronym/CI definition, or `> 1.50` content
+  parentheticals/sentence in a section.
 - **Stacked *P*-values:** `≥ 3` *P*-values or parallel replicate stats in one sentence.
 - **Overlong stat-heavy sentence:** `> 60` words due to embedded secondary
   numbers/cutoffs, or forcing two pauses when read aloud.

@@ -1366,6 +1366,68 @@ class TestCheckIntegrity(unittest.TestCase):
         )
         self.assertEqual(ci.find_unbalanced_markup(bold_doc), [])
 
+    def test_v122_structural_parens_fold_units_and_supp_collision_snippets(self):
+        # 1. Pure acronym/symbol definitions and pure Fig/Table/Note pointers do NOT trigger dense paren bloat,
+        #    while statistical/content parens DO, with exact cross-script parity.
+        intro_doc = (
+            "## Introduction\n\n"
+            "Barriers include ribosome-binding-site (RBS), transfer RNA (tRNA), restriction–modification (RM), "
+            "single-pass transmembrane (1-TM), log-likelihood gain (`dLL`), and monoderm–diderm "
+            "(Gram-positive versus Gram-negative) lysis (Extended Data Fig. 1, Supplementary Table 1).\n\n"
+            "Dense stats (*n* = 30) rose (15.9%) across clades (0/47) with enrichment (4.6×; Fig. 1b).\n"
+        )
+        d_ci = ci.compute_density(intro_doc)
+        d_an = an.prose_metrics(intro_doc, body_only=True)
+        self.assertEqual(d_ci["total_parens"], 11)
+        self.assertEqual(d_ci["content_parens"], 5)  # 1 in S1 + 4 in S2
+        self.assertEqual(d_an["parentheticals"], d_ci["total_parens"])
+        self.assertEqual(d_an["content_parentheticals"], d_ci["content_parens"])
+        self.assertEqual(len(d_ci["dense_trigger_sentences"]), 1)
+        self.assertEqual(d_ci["dense_trigger_sentences"][0]["parens"], 4)
+
+        # 2. Hyphenated `-fold` and distributed `11.9- and 10.1-fold` normalize to `x` unit,
+        #    while spaced `10 fold-dark` remains scalar `10`.
+        fold_s = "Shifts fell 11.9- and 10.1-fold (6.4–6.5-fold, 10³-fold) across 10 fold-dark rods."
+        self.assertEqual(
+            set(an.extract_numbers_with_context(fold_s).keys()),
+            {"11.9x", "10.1x", "6.4", "6.5x", "1e3x", "10"},
+        )
+        self.assertEqual(an.relaxed_key("11.9-fold"), an.relaxed_key("11.9×"))
+        self.assertEqual(an.relaxed_key("6.5-fold"), an.relaxed_key("6.5×"))
+
+        # 3. `--show-all` surfaces Supplement context snippets for preexisting `in supp, supp +0`
+        #    decimal drops (both partial and exact) so cross-section collisions are caught in Layer A.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_f = td / "old.md"
+            new_f = td / "new.md"
+            supp_f = td / "supp.md"
+            old_f.write_text(
+                "## Results\n\n"
+                "Code 15 was null (*P* = 0.982). Chimallin interaction was null (*P* = 0.982; alt *P* = 0.298).\n"
+            )
+            new_f.write_text(
+                "## Results\n\n"
+                "Code 15 was null (*P* = 0.982). Chimallin interaction was null.\n"
+            )
+            supp_f.write_text(
+                "## Supplementary Note 1\n\n"
+                "Code 15 collapsed (*P* = 0.982). Four-bp purging was null (*P* = 0.298).\n"
+            )
+            r = subprocess.run(
+                [
+                    sys.executable, str(AUDIT_SCRIPT), "--show-all",
+                    "--old", str(old_f), "--new", str(new_f),
+                    "--old-supp", str(supp_f), "--supp", str(supp_f),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("= 0.298", r.stdout)
+            self.assertIn("Four-bp purging was null", r.stdout)
+            self.assertIn("~ 0.982", r.stdout)
+            self.assertIn("supp: ...Code 15 collapsed", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

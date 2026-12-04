@@ -407,11 +407,34 @@ def split_sentences(line: str) -> list[str]:
     return [s.replace("<DOT>", ".") for s in raw]
 
 
+_STRUCTURAL_ACR_RE = re.compile(
+    r"^(?:`[A-Za-z0-9_+\-\s]{1,18}`"
+    r"|(?:[A-Z][A-Za-z0-9\-+]{1,14}|[a-z]{1,4}[A-Z][A-Za-z0-9\-+]{0,12}|\d+-?[A-Z][A-Za-z0-9\-]{0,8}|aa|bp|nt|kb|Mb|Gb|s\.d\.|s\.e\.|s\.e\.m\.))$"
+)
+_STRUCTURAL_XREF_PART = (
+    r"(?:see\s+)?(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
+    r"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+S?\d+[A-Za-z0-9,.\s–\-]*"
+)
+_STRUCTURAL_XREF_RE = re.compile(
+    rf"^{_STRUCTURAL_XREF_PART}(?:[,;]\s*(?:and\s+)?{_STRUCTURAL_XREF_PART})*$",
+    re.IGNORECASE,
+)
+
+
+def is_structural_paren(inner: str) -> bool:
+    """Return True for pure acronym/symbol definitions `(VIRE)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
+    s = inner.strip()
+    if not s or not re.search(r"[A-Za-z]", s):
+        return False
+    return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
+
+
 def compute_density(text: str) -> dict:
     lines = body_lines_with_numbers(text)
     total_words = 0
     total_sents = 0
     total_parens = 0
+    content_parens = 0
     max_len = 0
     max_pvals = 0
     gt60 = []
@@ -425,10 +448,13 @@ def compute_density(text: str) -> dict:
         for s in split_sentences(clean_ln):
             total_sents += 1
             w = count_words(s)
-            p_cnt = len(re.findall(r"\([^)]*\)", s))
+            all_p = re.findall(r"\(([^)]*)\)", s)
+            p_all = len(all_p)
+            p_cnt = sum(1 for inner in all_p if not is_structural_paren(inner))
             pv_cnt = len(PVAL_RE.findall(s))
             total_words += w
-            total_parens += p_cnt
+            total_parens += p_all
+            content_parens += p_cnt
             if w > max_len:
                 max_len = w
             if pv_cnt > max_pvals:
@@ -446,12 +472,13 @@ def compute_density(text: str) -> dict:
                     "line": line_no,
                     "words": w,
                     "parens": p_cnt,
+                    "total_parens": p_all,
                     "pvals": pv_cnt,
                     "preview": s[:95] + ("..." if len(s) > 95 else ""),
                 })
 
     mean_w = round(total_words / max(total_sents, 1), 1)
-    parens_per_s = round(total_parens / max(total_sents, 1), 2)
+    parens_per_s = round(content_parens / max(total_sents, 1), 2)
     return {
         "body_words": total_words,
         "body_sentences": total_sents,
@@ -459,6 +486,7 @@ def compute_density(text: str) -> dict:
         "body_max_sentence_words": max_len,
         "body_sentences_gt_60w": gt60,
         "total_parens": total_parens,
+        "content_parens": content_parens,
         "parens_per_sentence": parens_per_s,
         "sents_3plus_parens": sents_3plus_parens,
         "sents_4plus_parens": sents_4plus_parens,
@@ -1138,7 +1166,7 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
     n_gt60 = len(d["body_sentences_gt_60w"])
     n_trig = len(d["dense_trigger_sentences"])
     needs_full_p1 = (
-        d["parens_per_sentence"] > 1.85
+        d["parens_per_sentence"] > 1.50
         or d["mean_sentence_words"] > 36.0
         or d["sents_4plus_parens"] >= 12
         or d["sents_3plus_pvals"] >= 12
@@ -1147,13 +1175,13 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
 
     if needs_full_p1:
         supp_note = "" if has_supp else " — create companion SUPPLEMENTARY.md (or SKIP only if standalone)"
-        p1 = f"FULL (mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent, {n_trig} dense sentences{supp_note})"
+        p1 = f"FULL (mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} content parens/sent, {n_trig} dense sentences{supp_note})"
     elif n_trig > 0:
         supp_note = "" if has_supp else "; no supplement"
-        p1 = f"TARGETED_OR_SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent; inspect only {n_trig} dense sentence(s) if Rule-2 bloat exists{supp_note})"
+        p1 = f"TARGETED_OR_SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} content parens/sent; inspect only {n_trig} dense sentence(s) if Rule-2 bloat exists{supp_note})"
     else:
         supp_note = "" if has_supp else "; no supplement"
-        p1 = f"SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent, 0 triggers{supp_note})"
+        p1 = f"SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} content parens/sent, 0 triggers{supp_note})"
 
     if d["mean_sentence_words"] > 36.0 or n_gt60 >= 3:
         p2 = "FULL (clarity or >60w sentences detected)"
@@ -1288,7 +1316,7 @@ def main() -> int:
         hdr = "Pre-Flight Readiness" if args.preflight else f"Layer-A Integrity Verdict: {verdict}"
         print(f"=== {hdr} ===")
         print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])})")
-        print(f"            {d['total_parens']} parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
+        print(f"            {d['content_parens']} content parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}; {d['total_parens']} total) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
         print(f"Citations:  {cites['old_unique']} -> {cites['new_unique']} unique ({cites['new_total_mentions']} mentions)"
               + (f" | refs={cites['refs_total']}" if cites["refs_total"] is not None else ""))
         print(f"Cross-refs: {xrefs['old_refs']} -> {xrefs['new_refs']} unique Fig/Supp targets")

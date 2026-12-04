@@ -295,6 +295,15 @@ def preprocess_for_numbers(text: str) -> str:
     t = _normalize_dashes_for_numbers(t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
+    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold`) to fold-change unit `×`
+    # while leaving spaced `10 fold-dark` untouched.
+    t = re.sub(
+        r"(?<![A-Za-z0-9_.])(\d+(?:,\d{3})*(?:\.\d+)?)-(?=\s+(?:and|or|to)\s+\d+(?:,\d{3})*(?:\.\d+)?-fold(?![A-Za-z0-9_-]))",
+        r"\1×",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"(?<=\d)-fold(?![A-Za-z0-9_-])", "×", t, flags=re.IGNORECASE)
     # Split grid dimensions like `3x3`, `3.5x3.5`, `3X3`, `10×10` without splitting scientific notation `5.4×10^-3`
     t = re.sub(r"(?<=\d)[×xX](?=(?!10\^)\d)", " ", t)
     return t
@@ -304,6 +313,7 @@ def normalize_token(tok: str) -> str:
     t = _normalize_dashes_for_numbers(tok).replace(",", "").strip()
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
+    t = re.sub(r"(?<=\d)-fold$", "x", t, flags=re.IGNORECASE)
     if t.startswith("+"):
         t = t[1:]
     if t.startswith("."):
@@ -468,8 +478,11 @@ def find_partial_count_drops(
     for t, ctxs in new_nums.items():
         new_rk_counts[relaxed_key(t)] += len(ctxs)
     supp_rk_counts: Counter[str] = Counter()
+    supp_rk_ctxs: dict[str, list[str]] = {}
     for t, ctxs in supp_nums.items():
-        supp_rk_counts[relaxed_key(t)] += len(ctxs)
+        rk_s = relaxed_key(t)
+        supp_rk_counts[rk_s] += len(ctxs)
+        supp_rk_ctxs.setdefault(rk_s, []).extend(ctxs)
     old_supp_rk_counts: Counter[str] | None = None
     if old_supp_nums is not None:
         old_supp_rk_counts = Counter()
@@ -503,6 +516,12 @@ def find_partial_count_drops(
         line_no, ctx = locs[0] if locs else (0, old_nums[rep_tok][0])
         in_supp_exact = rep_tok in supp_nums or supp_rk_counts[rk] > 0
         hp_matches = [] if (in_supp_exact or not supp_round_index) else find_higher_precision_supp_matches(rep_tok, supp_round_index)
+        if in_supp_exact:
+            supp_ctxs = supp_rk_ctxs.get(rk, [])[:3]
+        elif hp_matches:
+            supp_ctxs = [supp_nums[m][0] for m in hp_matches[:3] if m in supp_nums]
+        else:
+            supp_ctxs = []
         drops.append({
             "token": rep_tok,
             "old_count": c_old,
@@ -513,6 +532,7 @@ def find_partial_count_drops(
             "supp_delta": supp_delta,
             "line": line_no,
             "context": ctx,
+            "supp_contexts": supp_ctxs,
         })
     drops.sort(key=lambda d: (d["in_supp"], d["supp_higher_match"] is None, d["token"]))
     return drops
@@ -688,22 +708,59 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
     return paras
 
 
+_STRUCTURAL_ACR_RE = re.compile(
+    r"^(?:`[A-Za-z0-9_+\-\s]{1,18}`"
+    r"|(?:[A-Z][A-Za-z0-9\-+]{1,14}|[a-z]{1,4}[A-Z][A-Za-z0-9\-+]{0,12}|\d+-?[A-Z][A-Za-z0-9\-]{0,8}|aa|bp|nt|kb|Mb|Gb|s\.d\.|s\.e\.|s\.e\.m\.))$"
+)
+_STRUCTURAL_XREF_PART = (
+    r"(?:see\s+)?(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
+    r"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+S?\d+[A-Za-z0-9,.\s–\-]*"
+)
+_STRUCTURAL_XREF_RE = re.compile(
+    rf"^{_STRUCTURAL_XREF_PART}(?:[,;]\s*(?:and\s+)?{_STRUCTURAL_XREF_PART})*$",
+    re.IGNORECASE,
+)
+
+
+def is_structural_paren(inner: str) -> bool:
+    """Return True for pure acronym/symbol definitions `(VIRE)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
+    s = inner.strip()
+    if not s or not re.search(r"[A-Za-z]", s):
+        return False
+    return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
+
+
+def _is_nontrivial_stat_token(tok: str) -> bool:
+    """True for decimals, scientific notation, unit-bearing values, or large counts (>=100) worth collision-checking."""
+    num_str, unit = split_unit(tok)
+    if "." in num_str or "e" in num_str or "E" in num_str or bool(unit):
+        return True
+    try:
+        return abs(Decimal(num_str)) >= 100
+    except InvalidOperation:
+        return False
+
+
 def prose_metrics(text: str, body_only: bool = False) -> dict:
     paras = iter_paragraphs(text, body_only=body_only)
     total_words = 0
     total_parens = 0
+    content_parens = 0
     sent_lens: list[int] = []
     for para in paras:
         clean_p = CITATION_BRACKET_RE.sub("", strip_urls_and_links(para))
         for s in split_sentences(clean_p):
             w = count_words(s)
+            all_p = re.findall(r"\(([^)]*)\)", s)
             total_words += w
-            total_parens += len(re.findall(r"\([^)]*\)", s))
+            total_parens += len(all_p)
+            content_parens += sum(1 for inner in all_p if not is_structural_paren(inner))
             sent_lens.append(w)
 
     return {
         "words": total_words,
         "parentheticals": total_parens,
+        "content_parentheticals": content_parens,
         "sentences": len(sent_lens),
         "max_sentence_words": max(sent_lens) if sent_lens else 0,
         "sentences_gt_60w": sum(1 for n in sent_lens if n > 60),
@@ -743,11 +800,23 @@ def main() -> int:
     old_relaxed = {relaxed_key(k) for k in old_nums}
     new_relaxed = {relaxed_key(k) for k in new_nums}
     supp_relaxed = {relaxed_key(k) for k in supp_nums}
+    supp_rk_ctxs: dict[str, list[str]] = {}
+    supp_rk_counts: Counter[str] = Counter()
+    for t, ctxs in supp_nums.items():
+        rk_s = relaxed_key(t)
+        supp_rk_ctxs.setdefault(rk_s, []).extend(ctxs)
+        supp_rk_counts[rk_s] += len(ctxs)
+    old_supp_rk_counts: Counter[str] | None = None
+    if old_supp_nums is not None:
+        old_supp_rk_counts = Counter()
+        for t, ctxs in old_supp_nums.items():
+            old_supp_rk_counts[relaxed_key(t)] += len(ctxs)
     supp_round_index = build_supp_rounding_index(set(supp_nums))
 
     removed_exact = sorted(set(old_nums) - set(new_nums))
     equivalent_in_new = []
     archived_in_supp = []
+    archived_in_supp_details = []
     archived_in_supp_rounded = []
     unaccounted = []
 
@@ -757,6 +826,13 @@ def main() -> int:
             equivalent_in_new.append(tok)
         elif tok in supp_nums or rk in supp_relaxed:
             archived_in_supp.append(tok)
+            s_delta = (supp_rk_counts[rk] - old_supp_rk_counts[rk]) if old_supp_rk_counts is not None else None
+            archived_in_supp_details.append({
+                "token": tok,
+                "old_context": old_nums[tok][0],
+                "supp_delta": s_delta,
+                "supp_contexts": supp_rk_ctxs.get(rk, [])[:3],
+            })
         else:
             hp_matches = find_higher_precision_supp_matches(tok, supp_round_index)
             if hp_matches:
@@ -805,6 +881,7 @@ def main() -> int:
             "removed_from_main_exact": len(removed_exact),
             "present_in_main_relaxed": len(equivalent_in_new),
             "archived_in_supp": len(archived_in_supp),
+            "archived_in_supp_details": archived_in_supp_details,
             "archived_in_supp_rounded_count": len(archived_in_supp_rounded),
             "archived_in_supp_rounded": archived_in_supp_rounded,
             "unaccounted_count": len(unaccounted),
@@ -823,7 +900,12 @@ def main() -> int:
         bb, ba = report["body_before"], report["body_after"]
         print("=== Density Summary ===")
         print(f"Body words (excl. Methods/Legends): {bb['words']:,} -> {ba['words']:,} ({d['body_words']:+,})")
-        print(f"Body parentheticals:                {bb['parentheticals']} -> {ba['parentheticals']} ({d['body_parentheticals']:+d})")
+        c_delta = ba["content_parentheticals"] - bb["content_parentheticals"]
+        print(
+            f"Body parentheticals (content/tot):  "
+            f"{bb['content_parentheticals']}/{bb['parentheticals']} -> "
+            f"{ba['content_parentheticals']}/{ba['parentheticals']} ({c_delta:+d}/{d['body_parentheticals']:+d})"
+        )
         print(f"Body max sentence (>60w):           {bb['max_sentence_words']}w ({bb['sentences_gt_60w']}) -> {ba['max_sentence_words']}w ({ba['sentences_gt_60w']})")
         print(f"Full file words:                    {b['words']:,} -> {a['words']:,} ({d['words']:+,})")
         print(f"Unique numeric tokens:              {b['unique_numeric_tokens']} -> {a['unique_numeric_tokens']} ({d['unique_numeric_tokens']:+d})")
@@ -831,6 +913,17 @@ def main() -> int:
         print(f"Removed from main (exact):   {c['removed_from_main_exact']}")
         print(f"  Format/rounding in main:   {c['present_in_main_relaxed']}")
         print(f"  Archived in supplement:    {c['archived_in_supp']}")
+        if args.show_all and c["archived_in_supp_details"]:
+            preex = [
+                item for item in c["archived_in_supp_details"]
+                if (item["supp_delta"] is None or item["supp_delta"] <= 0)
+                and _is_nontrivial_stat_token(item["token"])
+                and item["supp_contexts"]
+            ]
+            for item in preex:
+                print(f"    = {item['token']:14s} | old: ...{item['old_context']}...")
+                for sc in item["supp_contexts"][:2]:
+                    print(f"      {'':14s}   supp: ...{sc}...")
         print(f"  Archived in supp (higher): {c['archived_in_supp_rounded_count']}")
         if c["archived_in_supp_rounded"]:
             r_limit = None if args.show_all else 10
@@ -872,6 +965,15 @@ def main() -> int:
                 )
                 loc = f"L{item['line']} " if item["line"] else ""
                 print(f"    ~ {item['token']:14s} ({item['old_count']}->{item['new_count']}, {supp_info}) | {loc}...{item['context']}...")
+                if (
+                    args.show_all
+                    and item["in_supp"]
+                    and (item["supp_delta"] is None or item["supp_delta"] <= 0)
+                    and _is_nontrivial_stat_token(item["token"])
+                    and item.get("supp_contexts")
+                ):
+                    for sc in item["supp_contexts"][:2]:
+                        print(f"      {'':14s}   supp: ...{sc}...")
 
     if args.strict_no_add and (unaccounted or added_novel or (not args.supp and partial_drops)):
         return 1
