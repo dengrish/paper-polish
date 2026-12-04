@@ -119,32 +119,46 @@ should trigger ~0% edits.)
    (`SUPPLEMENTARY*.md`, `SI*.md`, `supplement*.md`, `extended_data*.md`). If
    the workspace is not clean in git, record or copy the pre-edit text before
    editing so Step 4 has an exact baseline.
-2. **De-densify section by section.** Work through Results (and Abstract /
-   Discussion only if parenthetically bloated) one subsection at a time using
-   the Triage Rules. Keep a running list of every lifted sub-number grouped by
-   subsection and source experiment/table ID.
-3. **Archive relocated statistics.** Add or update a structured
-   `Supplementary Note` (matching Main Text section order) holding every lifted
-   sub-number with concise labels and source IDs. When updating an existing
-   Supplement on a repeat pass, append to the existing Extended Statistics note
-   —never create a duplicate note or renumber existing Supplementary Notes or
-   Tables. Ensure every de-densified Main Text paragraph cites the note or
-   relevant Supplementary Table.
+2. **De-densify section by section via surgical edits.** Work through Results
+   (and Abstract / Discussion only if parenthetically bloated) one subsection at
+   a time using the Triage Rules. Apply targeted paragraph-level edits
+   (`edit_file`) **only** to paragraphs that hit an absolute density trigger—
+   never overwrite the entire manuscript in a single `write_file` call, which
+   causes accidental drops in untouched clauses and churn on clean sentences.
+   Keep a running list of every lifted sub-number grouped by subsection and
+   source experiment/table ID.
+3. **Archive relocated statistics with exact pointers.** Add or update a
+   structured `Supplementary Note` (matching Main Text section order) holding
+   every lifted sub-number with concise labels and source IDs. When updating an
+   existing Supplement on a repeat pass, append to the existing Extended
+   Statistics note—never create a duplicate note or renumber existing
+   Supplementary Notes or Tables. Ensure every de-densified Main Text paragraph
+   cites the **exact** Supplementary Note or Table holding its relocated values
+   (never archive numbers into `Supplementary Note N` while leaving the citing
+   sentence pointing only to `Supplementary Table M`, unless you also add those
+   values to Table M).
 4. **Run the programmatic conservation audit (mandatory):**
    Run this skill's bundled [scripts/audit_numbers.py](./scripts/audit_numbers.py):
    ```bash
    python3 <scidedense_dir>/scripts/audit_numbers.py \
      --old git:HEAD:path/to/draft.md \
      --new path/to/draft.md \
+     --old-supp git:HEAD:path/to/SUPPLEMENTARY.md \
      --supp path/to/SUPPLEMENTARY.md
    ```
-   (Pass a file path instead of `git:<rev>:<path>` for `--old` when not diffing
-   against git, and pass `--supp` multiple times if statistics are archived
-   across several files.)
-5. **Close all unaccounted gaps and check for mutations.** Inspect every token
-   listed under `unaccounted` AND `added_or_mutated`:
-   - If a token under `unaccounted` is a real statistic, restore it to Main Text
-     or archive it in the Supplementary Note.
+   (Pass file paths instead of `git:<rev>:<path>` when not diffing against git,
+   omit `--old-supp` if creating a new Supplement, and repeat `--supp` if
+   statistics span several files.)
+5. **Close all unaccounted gaps and check for mutations or partial drops.**
+   Inspect every token under `unaccounted`, `added_or_mutated`, AND
+   `partial_count_drops` (which catches silent drops of repeated numerals whose
+   bare digits still appear elsewhere in Main Text):
+   - Higher-precision matches already in the Supplement (e.g. `−0.0089` in Main
+     Text vs `−0.00891` in a Supplementary Table) are reported separately under
+     `Archived in supp (higher)` and do not require duplication.
+   - If a token under `unaccounted` (or an unexplained drop under
+     `partial_count_drops`) is a real statistic, restore it to Main Text or
+     archive it in the Supplementary Note.
    - Only leave a token out of the Supplement if it is verifiably a pure
      arithmetic duplicate (e.g. `80.0%` for `16/20`) or rounding equivalence
      (e.g. `100.0%` -> `100%`).

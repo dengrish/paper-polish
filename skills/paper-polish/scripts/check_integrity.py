@@ -30,7 +30,10 @@ CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_LINK_TEXT_RE = re.compile(r"\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
-MD_REF_LINK_RE = re.compile(r"\[[^\]]*[^\d\s,\-–\]][^\]]*\]\[\s*\d+\s*\]")
+MD_REF_LINK_RE = re.compile(r"\[[^\]]*[^\d\s,\-–\]][^\]]*\]\[\s*(\d+)\s*\]")
+MD_REF_DEF_RE = re.compile(
+    r"(?m)^\s*\[(\d+)\]:\s*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:\s+[\"'(\n].*)?$"
+)
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -324,7 +327,17 @@ def compute_density(text: str) -> dict:
 
 
 def parse_citations(text: str) -> list[int]:
-    clean = MD_REF_LINK_RE.sub(" ", strip_non_prose(text))
+    # Strip Markdown reference-style links `[label][N]` and their `[N]: <url>` definitions
+    # only when `[N]: <url>` is defined in the document; otherwise `[acronym][26]` is a real citation.
+    no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
+    defined_ref_links = set(MD_REF_DEF_RE.findall(no_code))
+    clean = strip_non_prose(text)
+    if defined_ref_links:
+        clean = MD_REF_DEF_RE.sub(" ", clean)
+        clean = MD_REF_LINK_RE.sub(
+            lambda m: " " if m.group(1) in defined_ref_links else m.group(0),
+            clean,
+        )
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
         grp = m.group(1)
@@ -543,12 +556,18 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
         if acr in skip_short:
             continue
         pat_parts = [re.escape(v) for v in acr_variants(acr)]
-        m = re.search(rf"(?<![A-Za-z0-9_])(?:{'|'.join(pat_parts)})(?![A-Za-z0-9_])", masked)
-        if m and m.start() + 5 < def_pos:
-            first_line = clean[:m.start()].count("\n") + 1
-            def_line = clean[:def_pos].count("\n") + 1
-            if first_line < def_line:
-                issues.append({"acronym": acr, "first_used_line": first_line, "defined_line": def_line})
+        pat = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(pat_parts)})(?![A-Za-z0-9_])")
+        for m in pat.finditer(masked):
+            # Ignore acronym suffixes embedded inside capitalized proper tool names (e.g. `ToolX-MSA`)
+            if m.start() > 0 and masked[m.start() - 1] == "-":
+                if re.search(r"[A-Z][A-Za-z0-9]*-$", masked[max(0, m.start() - 30):m.start()]):
+                    continue
+            if m.start() + 5 < def_pos:
+                first_line = clean[:m.start()].count("\n") + 1
+                def_line = clean[:def_pos].count("\n") + 1
+                if first_line < def_line:
+                    issues.append({"acronym": acr, "first_used_line": first_line, "defined_line": def_line})
+            break
     return issues
 
 
@@ -716,6 +735,7 @@ def main() -> int:
     ap.add_argument("--new", required=True, help="Draft file path or git:<rev>:<path>")
     ap.add_argument("--supp", action="append", default=[], help="Companion supplementary file(s)")
     ap.add_argument("--refs", default=None, help="Optional REFERENCES.md file")
+    ap.add_argument("--show-all", action="store_true", help="Print all dense trigger sentences and warnings without truncation")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     args = ap.parse_args()
 
@@ -741,7 +761,8 @@ def main() -> int:
         blockers.append(f"Dropped citations vs baseline: {cites['dropped_from_old']}")
 
     if cites["out_of_order_first_appearance"]:
-        msg = f"Out-of-order first-appearance citations: {cites['out_of_order_first_appearance'][:5]}"
+        ooo_slice = cites["out_of_order_first_appearance"] if args.show_all else cites["out_of_order_first_appearance"][:5]
+        msg = f"Out-of-order first-appearance citations: {ooo_slice}"
         if not args.preflight and cites["old_out_of_order_count"] > 0 and len(cites["out_of_order_first_appearance"]) <= cites["old_out_of_order_count"]:
             preexisting.append(msg)
         else:
@@ -778,7 +799,8 @@ def main() -> int:
         blockers.append(f"Acronyms defined in baseline but undefined in final: {acros['lost_definitions_still_used']}")
 
     if acros["used_before_defined"]:
-        warnings.append(f"Acronyms used bare before earliest definition: {acros['used_before_defined'][:8]}")
+        ubd = acros["used_before_defined"] if args.show_all else acros["used_before_defined"][:8]
+        warnings.append(f"Acronyms used bare before earliest definition: {ubd}")
     if hyg["em_dashes_new"] > 0:
         warnings.append(f"Em-dashes remaining ({hyg['em_dashes_new']}) on lines: {hyg['em_dash_lines']}")
     if hyg["body_sentences_gt_60w"]:
@@ -786,7 +808,8 @@ def main() -> int:
     if hyg["mixed_uk_us_spelling"]:
         warnings.append(f"Mixed UK/US spelling pairs: {hyg['mixed_uk_us_spelling']}")
     if hyg["ai_tell_hits"]:
-        warnings.append(f"Potential AI tells/rules ({len(hyg['ai_tell_hits'])}): {hyg['ai_tell_hits'][:8]}")
+        ai_slice = hyg["ai_tell_hits"] if args.show_all else hyg["ai_tell_hits"][:8]
+        warnings.append(f"Potential AI tells/rules ({len(hyg['ai_tell_hits'])}): {ai_slice}")
 
     verdict = "FAIL" if blockers else ("PASS_WITH_WARNINGS" if (warnings or preexisting) else "PASS")
     report = {
@@ -829,8 +852,11 @@ def main() -> int:
             print(f"  Pass 2 (sciwrite):   {recs['pass2_sciwrite']}")
             print(f"  Pass 3 (humanizer):  {recs['pass3_humanizer']}")
             if d["dense_trigger_sentences"]:
-                print(f"\nDense Trigger Sentences ({len(d['dense_trigger_sentences'])} total, showing up to 20):")
-                for s in d["dense_trigger_sentences"][:20]:
+                limit = None if args.show_all else 20
+                shown = d["dense_trigger_sentences"][:limit]
+                suffix = "" if len(shown) == len(d["dense_trigger_sentences"]) else f", showing {len(shown)} (pass --show-all for all)"
+                print(f"\nDense Trigger Sentences ({len(d['dense_trigger_sentences'])} total{suffix}):")
+                for s in shown:
                     print(f"  - L{s['line']:3d} ({s['words']:2d}w, {s['parens']} parens, {s['pvals']} P): {s['preview']}")
         if blockers:
             print("\nBLOCKERS (NEW REGRESSIONS):")
@@ -844,10 +870,13 @@ def main() -> int:
             print("\nWARNINGS:")
             for w in warnings:
                 print(f"  [*] {w}")
-        if not args.preflight and hyg["body_sentences_gt_60w"]:
-            print("\nBody sentences >60w:")
-            for s in hyg["body_sentences_gt_60w"][:8]:
-                print(f"  - L{s['line']} ({s['words']}w): {s['preview']}")
+        if not args.preflight and d["dense_trigger_sentences"]:
+            limit = None if args.show_all else 15
+            shown = d["dense_trigger_sentences"][:limit]
+            suffix = "" if len(shown) == len(d["dense_trigger_sentences"]) else f", showing {len(shown)} (pass --show-all for all)"
+            print(f"\nDense Trigger Sentences (>60w, >=4 parens, or >=3 P-vals; {len(d['dense_trigger_sentences'])} total{suffix}):")
+            for s in shown:
+                print(f"  - L{s['line']:3d} ({s['words']:2d}w, {s['parens']} parens, {s['pvals']} P): {s['preview']}")
 
     return 0 if args.preflight else (1 if blockers else 0)
 

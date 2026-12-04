@@ -77,6 +77,84 @@ class TestAuditNumbers(unittest.TestCase):
         )
         self.assertEqual(list(an.extract_numbers_with_context(doc).keys()), ["5.2%"])
 
+    def test_higher_precision_supp_rounding_and_strict_safety(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new = td / "new.md"
+            supp = td / "supp.md"
+
+            old.write_text(
+                "Effect was -0.0089 (65.4%, P = 0.0054, alt P = 2.3 × 10⁻⁵) across 10 cohorts (Supplementary Table 1).\n"
+            )
+            new.write_text("Effect persisted across 10 cohorts (Supplementary Table 1).\n")
+            supp.write_text(
+                "Table 1: beta = -0.00891, rate = 65.42%, P = 5.41e-3, alt P = 2.34e-5.\n"
+            )
+
+            r = subprocess.run(
+                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new), "--supp", str(supp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            c = json.loads(r.stdout)["conservation"]
+            self.assertEqual(c["unaccounted_count"], 0)
+            self.assertEqual(c["archived_in_supp_rounded_count"], 4)
+
+            # Reject sign flip, unit strip, same-precision mutation, bare integer, and bare 10^x
+            old_unsafe = td / "old_u.md"
+            new_unsafe = td / "new_u.md"
+            supp_unsafe = td / "supp_u.md"
+            old_unsafe.write_text("Stats: +0.0089, 65.4%, -10.80, 19 sites, P < 10⁻⁵.\n")
+            new_unsafe.write_text("Stats archived.\n")
+            supp_unsafe.write_text("Table: -0.00891, 65.42, -10.79, 19.1, 1.04e-5.\n")
+
+            r_u = subprocess.run(
+                ["python3", str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old_unsafe), "--new", str(new_unsafe), "--supp", str(supp_unsafe)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_u.returncode, 1)
+            cu = json.loads(r_u.stdout)["conservation"]
+            self.assertEqual(cu["archived_in_supp_rounded_count"], 0)
+            self.assertEqual(
+                {x["token"] for x in cu["unaccounted"]},
+                {"0.0089", "65.4%", "-10.80", "19", "1e-5"},
+            )
+
+    def test_partial_count_drops_catches_silent_repeated_numeral_loss(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new = td / "new.md"
+            old_supp = td / "old_supp.md"
+            new_supp = td / "new_supp.md"
+
+            old.write_text(
+                "We profiled 19 clades and 103 isolates.\n\n"
+                "Dataset B spanned 19 groups and 103 sites.\n"
+            )
+            new.write_text(
+                "We profiled 19 clades and 103 isolates.\n\n"
+                "Dataset B spanned multiple groups and sites.\n"
+            )
+            old_supp.write_text("Existing table: 19 rows, 103 columns.\n")
+            new_supp.write_text("Existing table: 19 rows, 103 columns.\nArchived: 19 groups.\n")
+
+            r = subprocess.run(
+                [
+                    "python3", str(AUDIT_SCRIPT), "--json",
+                    "--old", str(old), "--new", str(new),
+                    "--old-supp", str(old_supp), "--supp", str(new_supp),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0)
+            drops = json.loads(r.stdout)["conservation"]["partial_count_drops"]
+            # `19` was offset by +1 in new_supp; `103` had 0 offset and must be caught at L3
+            self.assertEqual([d["token"] for d in drops], ["103"])
+            self.assertEqual(drops[0]["line"], 3)
+            self.assertIn("103 sites", drops[0]["context"])
+
 
 class TestCheckIntegrity(unittest.TestCase):
     def test_hard_wrapped_markdown_and_tables(self):
@@ -118,9 +196,43 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(m_an["words"], d["body_words"])
         self.assertEqual(m_an["sentences"], d["body_sentences"])
 
-    def test_citations_intervals_footnotes_and_ref_links(self):
-        txt = "Values lie in [0, 1] and [0, 100]; note[^1], [see paper][9], adjacent[1][2], real[3–5]."
-        self.assertEqual(ci.parse_citations(txt), [1, 2, 3, 4, 5])
+    def test_citations_intervals_footnotes_ref_links_and_bracketed_acronyms(self):
+        txt = (
+            "Values lie in [0, 1] and [0, 100]; note[^1], [see paper][9], adjacent[1][2], "
+            "real[3–5], and (area under the curve [AUC][6] 0.561).\n\n"
+            "[9]: https://example.org/paper\n"
+        )
+        self.assertEqual(ci.parse_citations(txt), [1, 2, 3, 4, 5, 6])
+
+    def test_used_before_defined_ignores_proper_tool_hyphen_compounds(self):
+        txt = (
+            "## Results\n\n"
+            "Structures were folded with ToolX-MSA while non-PLM and CR1 controls ran first.\n\n"
+            "## Methods\n\n"
+            "Multiple sequence alignments (MSAs), protein language models (PLMs), and cluster-robust (CR1) tests.\n"
+        )
+        acros = ci.check_acronyms(txt, txt)
+        ubd = {item["acronym"] for item in acros["used_before_defined"]}
+        self.assertNotIn("MSAs", ubd)
+        self.assertIn("PLMs", ubd)
+        self.assertIn("CR1", ubd)
+
+    def test_show_all_and_normal_audit_prints_dense_trigger_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            draft = td / "draft.md"
+            draft.write_text(
+                "## Results\n\n"
+                "Dense stats (a) (b) (c) (d) (*P* = 0.01, *P* = 0.02, *P* = 0.03).\n"
+            )
+            r = subprocess.run(
+                ["python3", str(INTEG_SCRIPT), "--show-all", "--old", str(draft), "--new", str(draft)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("Dense Trigger Sentences", r.stdout)
+            self.assertIn("L  3", r.stdout)
+            self.assertIn("5 parens, 3 P", r.stdout)
 
     def test_unbalanced_markup_catches_broken_bold_italics_brackets_and_links(self):
         self.assertEqual(len(ci.find_unbalanced_markup("Broken (*P = 0.01).\n")), 1)

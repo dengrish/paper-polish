@@ -60,6 +60,11 @@ small experimental update) never degrades an already-clean manuscript:
    paragraphs/sections were added or revised since the last polish, restrict
    Passes 1–3 prose edits to those updated sections while still running
    whole-document consistency checks (`sciwrite` Passes 4–5 and Pass 4 Layer A).
+6. **Surgical paragraph-level edits only.** Across Passes 1–3, apply targeted
+   paragraph-level edits (`edit_file`) strictly to paragraphs with named
+   defects—never overwrite the entire manuscript with a full-file `write_file`
+   call, which introduces silent drops, scope slips, and churn on clean
+   paragraphs.
 
 ## Inputs & Automatic Companion Discovery
 
@@ -109,10 +114,12 @@ creating `<draft_dir>/SUPPLEMENTARY.md`.
 
 ### Step 0 — Pre-Flight Readiness Triage
 Run this skill's bundled [scripts/check_integrity.py](./scripts/check_integrity.py)
-before reading or editing any prose:
+before reading or editing any prose (add `--show-all` to list every dense
+trigger sentence without truncation):
 ```bash
 python3 <paper_polish_dir>/scripts/check_integrity.py \
   --preflight \
+  --show-all \
   --new <draft_path> \
   [--supp <supp_path>] \
   [--refs <refs_path>]
@@ -128,18 +135,23 @@ needed surgical fixes and verify with Pass 4.
 - **If `TARGETED`:** inspect only the dense trigger sentences listed by
   Pre-Flight and relocate strictly Rule-2 bloat; leave clean paragraphs untouched.
 - **If `FULL`:** read the installed `scidedense` skill (`SKILL.md`) and run its
-  full workflow.
+  full workflow using surgical paragraph-level edits (`edit_file`)—never a
+  full-file `write_file` overwrite.
 - Whenever Pass 1 edits the draft:
-  1. Run `scidedense`'s numeric conservation audit:
+  1. Run `scidedense`'s numeric conservation audit (passing `--old-supp` for
+     every pre-existing supplementary snapshot so partial count-drops are
+     checked too):
      ```bash
      python3 <scidedense_dir>/scripts/audit_numbers.py \
        --old <run_tmp>/baseline_draft.md \
        --new <draft_path> \
+       [--old-supp <run_tmp>/baseline_supp/<supp_name>] \
        --supp <supp_path>
      ```
   2. **Gate:** Do not advance to Pass 2 until every substantive token under
-     `unaccounted` is archived in the Supplement or restored to Main Text (only
-     verifiable arithmetic duplicates or rounding equivalences may remain) and
+     `unaccounted` (and any real dropped statistic under `partial_count_drops`)
+     is archived in the Supplement or restored to Main Text (higher-precision
+     supplement matches are already separated automatically) and
      `added_or_mutated` contains `0` accidental typos/sign/unit flips.
 - **Always** save the Pass-1 checkpoint copy unconditionally before starting
   Pass 2 (even if Pass 1 was skipped or made `0` edits in `TARGETED` mode):
@@ -184,6 +196,7 @@ Run the relevant checks below (plus any workspace-local verifier such as
    python3 <scidedense_dir>/scripts/audit_numbers.py \
      --old <run_tmp>/baseline_draft.md \
      --new <draft_path> \
+     [--old-supp <run_tmp>/baseline_supp/<supp_name>] \
      [--supp <supp_path>]
    ```
 2. **Main-text lock check for Passes 2–3** (`Pass 1 -> final`):
@@ -196,7 +209,11 @@ Run the relevant checks below (plus any workspace-local verifier such as
    A non-zero exit (`rc=1`) is acceptable **only** when every flagged dropped or
    added token matches an explicitly logged `sciwrite` Pass 5 source-data
    correction verified against raw data/JSON; any other discrepancy is a
-   `BLOCKER`.
+   `BLOCKER`. *(Note: after a Pass 4 Fix/Revert iteration that legitimately
+   restores over-trimmed baseline numbers into Main Text, run `--strict-no-add`
+   against `<run_tmp>/baseline_draft.md` with `--supp <supp_path>` instead of
+   `pass1_draft.md`, so restored baseline numbers pass while invented or mutated
+   numbers still fail.)*
 3. **Structural, citation, cross-reference, acronym & hygiene audit**
    ([scripts/check_integrity.py](./scripts/check_integrity.py)):
    ```bash
@@ -208,17 +225,32 @@ Run the relevant checks below (plus any workspace-local verifier such as
    ```
 
 #### Layer B — Fresh-Context Adversarial Diff Review
-If the unified diff (`baseline -> final`) is empty, skip Layer B and report
-that the draft is already at fixed point. Otherwise, invoke a **fresh read-only
+If the diff (`baseline -> final`) is empty, skip Layer B and report that the
+draft is already at fixed point. Otherwise, invoke a **fresh read-only
 `research` subagent** (falling back to an explicit inline paragraph-by-paragraph
-diff audit only if subagent tools are unavailable). Because `research` runs in a
-workspace sandbox and may not have access to `<run_tmp>` under `/tmp`, generate
-the unified diffs yourself via `diff -u <run_tmp>/baseline_draft.md <draft_path>`
-(and `diff -u <run_tmp>/baseline_supp/<supp_name> <supp_path>`—or `/dev/null`
-for a newly created Supplement—for each modified supplementary file) and **paste
-the unified diff + Layer A outputs inline into the subagent prompt** (splitting
-by top-level section only if the manuscript exceeds ~15,000 words), alongside
-the workspace paths to the final `<draft_path>` and `<supp_path>`.
+diff audit only if subagent tools are unavailable).
+
+- **How to hand off the diff cleanly (especially for unwrapped Markdown
+  paragraphs):**
+  1. First check whether `<run_tmp>/baseline_draft.md` (and any baseline
+     supplementary files) match git `HEAD` byte-for-byte (`diff -q`). When they
+     do, instruct the `research` subagent to inspect
+     `git diff --word-diff=plain HEAD -- <draft_path> [<supp_paths>]` directly
+     inside the workspace—word-level diffs make single-clause edits inside long
+     paragraphs immediately readable without bloating the prompt.
+  2. When the baseline differs from git `HEAD` (e.g. polishing an uncommitted
+     edit), generate word-level diffs yourself via
+     `git diff --no-index --word-diff=plain <run_tmp>/baseline_draft.md <draft_path> || true`
+     (and likewise for modified supplementary files) and **paste the word-level
+     diff + Layer A outputs inline into the subagent prompt** (splitting by
+     top-level section if the diff exceeds ~40 KB), because `research` runs in a
+     workspace sandbox and may not have read access to `/tmp`.
+  3. Always pass the workspace paths to `<draft_path>`, `<supp_path>`,
+     `<refs_path>`, and any discovered provenance/spec companions (e.g.
+     `numbers.json`, `FIGURE_SPEC.md`) so the reviewer can cross-check entity
+     bindings, row-level statistics, and panel alignment directly.
+  4. Include any `partial_count_drops` reported by `audit_numbers.py` in the
+     Layer A summary so the reviewer verifies none is a silent data loss.
 
 Instruct the reviewer to assume Passes 1–3 introduced subtle defects or
 unnecessary churn and audit every changed paragraph against this 7-point

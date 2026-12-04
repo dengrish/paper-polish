@@ -19,10 +19,13 @@ Usage:
   python3 audit_numbers.py --strict-no-add --old /tmp/pass1.md --new draft.md
 """
 import argparse
+import difflib
 import json
 import re
 import subprocess
 import sys
+from collections import Counter
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP
 from pathlib import Path
 
 SUP_EXP_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
@@ -130,14 +133,153 @@ def normalize_token(tok: str) -> str:
     return t
 
 
-def relaxed_key(tok: str) -> str:
-    """Format-invariant key preserving sign, extreme exponents, and unit class while unifying decimal <-> sci notation."""
+def split_unit(tok: str) -> tuple[str, str]:
     t = normalize_token(tok)
-    unit = ""
     um = UNIT_SUFFIX_RE.search(t)
     if um:
-        unit = um.group(1)
-        t = t[:um.start()]
+        return t[:um.start()], um.group(1)
+    return t, ""
+
+
+def parse_decimal_for_rounding(tok: str) -> tuple[bool, str, Decimal, int, bool] | None:
+    """Return (is_neg, unit, Decimal_val, decimal_exp, has_decimal_point) or None."""
+    num_str, unit = split_unit(tok)
+    if not num_str:
+        return None
+    is_neg = num_str.startswith("-")
+    mant = num_str.split("e", 1)[0].split("E", 1)[0]
+    has_dp = "." in mant
+    try:
+        dec = Decimal(num_str)
+    except InvalidOperation:
+        return None
+    exp = dec.as_tuple().exponent
+    if not isinstance(exp, int):
+        return None
+    return is_neg, unit, dec, exp, has_dp
+
+
+def build_supp_rounding_index(supp_tokens: set[str]) -> dict[tuple[bool, str], list[tuple[str, Decimal, int]]]:
+    idx: dict[tuple[bool, str], list[tuple[str, Decimal, int]]] = {}
+    for tok in sorted(supp_tokens):
+        parsed = parse_decimal_for_rounding(tok)
+        if not parsed:
+            continue
+        is_neg, unit, dec, exp, _ = parsed
+        idx.setdefault((is_neg, unit), []).append((tok, dec, exp))
+    return idx
+
+
+def find_higher_precision_supp_match(
+    tok: str,
+    supp_index: dict[tuple[bool, str], list[tuple[str, Decimal, int]]],
+) -> str | None:
+    """
+    Match a removed decimal token against a strictly higher-precision value in `--supp`
+    with identical sign and unit (e.g. `-0.0089` <-> `-0.00891`, `65.4%` <-> `65.42%`).
+    Bare integers and bare powers of 10 (no decimal point) never fuzzy-match.
+    """
+    parsed = parse_decimal_for_rounding(tok)
+    if not parsed:
+        return None
+    is_neg, unit, tok_dec, tok_exp, has_dp = parsed
+    if not has_dp:
+        return None
+    quant = Decimal(1).scaleb(tok_exp)
+    for cand_tok, cand_dec, cand_exp in supp_index.get((is_neg, unit), ()):
+        if cand_exp >= tok_exp:
+            continue
+        try:
+            if (
+                cand_dec.quantize(quant, rounding=ROUND_HALF_UP) == tok_dec
+                or cand_dec.quantize(quant, rounding=ROUND_HALF_EVEN) == tok_dec
+            ):
+                return cand_tok
+        except InvalidOperation:
+            continue
+    return None
+
+
+def find_partial_count_drops(
+    old_text: str,
+    new_text: str,
+    old_nums: dict[str, list[str]],
+    new_nums: dict[str, list[str]],
+    supp_nums: dict[str, list[str]],
+    old_supp_nums: dict[str, list[str]] | None,
+) -> list[dict]:
+    """
+    Catch silent drops of repeated tokens (e.g. `19 phyla`, `103 phyla`) that survive
+    set-based diffing because the same numeral still appears elsewhere in `--new`.
+    """
+    old_lines = preprocess_for_numbers(old_text).splitlines()
+    new_lines = preprocess_for_numbers(new_text).splitlines()
+
+    hunk_contexts: dict[str, list[tuple[int, str]]] = {}
+    sm = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag not in ("replace", "delete"):
+            continue
+        old_hunk_counts: Counter[str] = Counter()
+        old_hunk_locs: dict[str, list[tuple[int, str, str]]] = {}
+        for offset, line in enumerate(old_lines[i1:i2]):
+            if line.lstrip().startswith("#"):
+                continue
+            for m in SCI_RE.finditer(line):
+                norm = normalize_token(m.group(0).strip())
+                if not norm or norm in ("-", "+"):
+                    continue
+                start = max(0, m.start() - 35)
+                end = min(len(line), m.end() + 35)
+                win = line[max(0, m.start() - 12):min(len(line), m.end() + 12)]
+                old_hunk_counts[norm] += 1
+                old_hunk_locs.setdefault(norm, []).append((i1 + offset + 1, line[start:end].strip(), win))
+        new_hunk_joined = "\n".join(new_lines[j1:j2])
+        new_hunk_counts: Counter[str] = Counter()
+        for line in new_lines[j1:j2]:
+            if line.lstrip().startswith("#"):
+                continue
+            for m in SCI_RE.finditer(line):
+                norm = normalize_token(m.group(0).strip())
+                if norm and norm not in ("-", "+"):
+                    new_hunk_counts[norm] += 1
+        for tok, c_old in old_hunk_counts.items():
+            if c_old > new_hunk_counts.get(tok, 0):
+                # Prefer the specific occurrence whose local window disappeared from the new hunk
+                locs = old_hunk_locs[tok]
+                changed = [loc for loc in locs if loc[2] not in new_hunk_joined]
+                chosen = changed if changed else locs
+                hunk_contexts.setdefault(tok, []).extend((ln, ctx) for ln, ctx, _ in chosen)
+
+    drops = []
+    for tok in sorted(set(old_nums) & set(new_nums)):
+        c_old = len(old_nums[tok])
+        c_new = len(new_nums[tok])
+        if c_old <= c_new:
+            continue
+        drop_n = c_old - c_new
+        supp_delta: int | None = None
+        if old_supp_nums is not None:
+            supp_delta = len(supp_nums.get(tok, [])) - len(old_supp_nums.get(tok, []))
+            if drop_n <= max(0, supp_delta):
+                continue
+        locs = hunk_contexts.get(tok, [])
+        line_no, ctx = locs[0] if locs else (0, old_nums[tok][0])
+        drops.append({
+            "token": tok,
+            "old_count": c_old,
+            "new_count": c_new,
+            "in_supp": tok in supp_nums,
+            "supp_delta": supp_delta,
+            "line": line_no,
+            "context": ctx,
+        })
+    return drops
+
+
+def relaxed_key(tok: str) -> str:
+    """Format-invariant key preserving sign, extreme exponents, and unit class while unifying decimal <-> sci notation."""
+    t, unit = split_unit(tok)
 
     try:
         m_exp = re.fullmatch(r"(-?\d+(?:\.\d+)?)[eE]([-+]?\d+)", t)
@@ -271,13 +413,16 @@ def main() -> int:
     ap.add_argument("--old", required=True, help="Before file path or git:<rev>:<path>")
     ap.add_argument("--new", required=True, help="After file path or git:<rev>:<path>")
     ap.add_argument("--supp", action="append", default=[], help="Companion supplementary file(s)")
+    ap.add_argument("--old-supp", action="append", default=[], help="Optional baseline supplementary file(s) for multiset diffing")
     ap.add_argument("--strict-no-add", action="store_true", help="Exit 1 if any unaccounted drop OR new/mutated number appears")
+    ap.add_argument("--show-all", action="store_true", help="Print all higher-precision matches and partial count drops")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     args = ap.parse_args()
 
     old_text = load_text(args.old)
     new_text = load_text(args.new)
     supp_text = "\n\n".join(load_text(p) for p in args.supp)
+    old_supp_text = "\n\n".join(load_text(p) for p in args.old_supp) if args.old_supp else None
 
     old_metrics = prose_metrics(old_text)
     new_metrics = prose_metrics(new_text)
@@ -287,14 +432,17 @@ def main() -> int:
     old_nums = extract_numbers_with_context(old_text)
     new_nums = extract_numbers_with_context(new_text)
     supp_nums = extract_numbers_with_context(supp_text)
+    old_supp_nums = extract_numbers_with_context(old_supp_text) if old_supp_text is not None else None
 
     old_relaxed = {relaxed_key(k) for k in old_nums}
     new_relaxed = {relaxed_key(k) for k in new_nums}
     supp_relaxed = {relaxed_key(k) for k in supp_nums}
+    supp_round_index = build_supp_rounding_index(set(supp_nums))
 
     removed_exact = sorted(set(old_nums) - set(new_nums))
     equivalent_in_new = []
     archived_in_supp = []
+    archived_in_supp_rounded = []
     unaccounted = []
 
     for tok in removed_exact:
@@ -304,10 +452,14 @@ def main() -> int:
         elif tok in supp_nums or rk in supp_relaxed:
             archived_in_supp.append(tok)
         else:
-            unaccounted.append({
-                "token": tok,
-                "context": old_nums[tok][0],
-            })
+            hp_match = find_higher_precision_supp_match(tok, supp_round_index)
+            if hp_match is not None:
+                archived_in_supp_rounded.append({"token": tok, "supp_match": hp_match})
+            else:
+                unaccounted.append({
+                    "token": tok,
+                    "context": old_nums[tok][0],
+                })
 
     added_exact = sorted(set(new_nums) - set(old_nums))
     added_novel = []
@@ -317,6 +469,10 @@ def main() -> int:
                 "token": tok,
                 "context": new_nums[tok][0],
             })
+
+    partial_drops = find_partial_count_drops(
+        old_text, new_text, old_nums, new_nums, supp_nums, old_supp_nums
+    )
 
     report = {
         "before": {**old_metrics, "unique_numeric_tokens": len(old_nums)},
@@ -334,10 +490,14 @@ def main() -> int:
             "removed_from_main_exact": len(removed_exact),
             "present_in_main_relaxed": len(equivalent_in_new),
             "archived_in_supp": len(archived_in_supp),
+            "archived_in_supp_rounded_count": len(archived_in_supp_rounded),
+            "archived_in_supp_rounded": archived_in_supp_rounded,
             "unaccounted_count": len(unaccounted),
             "unaccounted": unaccounted,
             "added_or_mutated_count": len(added_novel),
             "added_or_mutated": added_novel,
+            "partial_count_drops_count": len(partial_drops),
+            "partial_count_drops": partial_drops,
         },
     }
 
@@ -356,12 +516,29 @@ def main() -> int:
         print(f"Removed from main (exact):   {c['removed_from_main_exact']}")
         print(f"  Format/rounding in main:   {c['present_in_main_relaxed']}")
         print(f"  Archived in supplement:    {c['archived_in_supp']}")
+        print(f"  Archived in supp (higher): {c['archived_in_supp_rounded_count']}")
+        if args.show_all and c["archived_in_supp_rounded"]:
+            for item in c["archived_in_supp_rounded"]:
+                print(f"    ~ {item['token']:14s} -> {item['supp_match']}")
         print(f"  Unaccounted (review!):     {c['unaccounted_count']}")
         for item in c["unaccounted"]:
             print(f"    - {item['token']:14s} | ...{item['context']}...")
         print(f"Added/mutated in main (new): {c['added_or_mutated_count']}")
         for item in c["added_or_mutated"]:
             print(f"    + {item['token']:14s} | ...{item['context']}...")
+        if c["partial_count_drops_count"]:
+            limit = None if args.show_all else 25
+            shown = c["partial_count_drops"][:limit]
+            suffix = "" if (args.show_all or len(shown) == c["partial_count_drops_count"]) else f", showing {len(shown)} (pass --show-all for all)"
+            print(f"Partial occurrence drops (verify, {c['partial_count_drops_count']} total{suffix}):")
+            for item in shown:
+                supp_info = (
+                    f"supp {item['supp_delta']:+d}"
+                    if item["supp_delta"] is not None
+                    else ("in supp" if item["in_supp"] else "NOT in supp")
+                )
+                loc = f"L{item['line']} " if item["line"] else ""
+                print(f"    ~ {item['token']:14s} ({item['old_count']}->{item['new_count']}, {supp_info}) | {loc}...{item['context']}...")
 
     if args.strict_no_add and (unaccounted or added_novel):
         return 1

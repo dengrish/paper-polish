@@ -72,6 +72,7 @@ Both verification scripts work independently of any agent on Markdown manuscript
 # Pre-flight readiness triage (recommends FULL / TARGETED / SURGICAL / SKIP per pass)
 python3 skills/paper-polish/scripts/check_integrity.py \
   --preflight \
+  --show-all \
   --new draft.md \
   --supp SUPPLEMENTARY.md \
   --refs REFERENCES.md
@@ -80,6 +81,7 @@ python3 skills/paper-polish/scripts/check_integrity.py \
 python3 skills/scidedense/scripts/audit_numbers.py \
   --old git:HEAD:draft.md \
   --new draft.md \
+  --old-supp git:HEAD:SUPPLEMENTARY.md \
   --supp SUPPLEMENTARY.md
 
 # Strict zero-drop / zero-mutation lock check (exits 1 on any drop, sign flip, unit swap, or typo)
@@ -103,12 +105,13 @@ Both scripts also support `--json` for programmatic consumption.
 - **`audit_numbers.py`**
   - Word counts (body vs. full file, excluding Methods / Figure Legends / Extended Data / References with heading-level tracking), parenthetical counts, and >60-word sentence detection.
   - Numeric token conservation across Main Text and Supplement, normalizing Unicode/LaTeX scientific notation (`10⁻⁸⁵` == `10^-85` == `10^{-85}` == `1e-85`, `0.0054` == `5.4 × 10⁻³`, extreme exponents like `10⁻⁴⁰⁰`), magnitude/unit suffixes (`302k`, `3.49M`, `10kb`, `200aa`), and leading-dot decimals (`.05`, `-.12`), while ignoring symbol superscripts (`R²`, `χ²`, `σ⁷⁰`), YAML frontmatter, HTML comments, code fences, and URLs/DOIs.
+  - Higher-precision supplement rounding matching (`-0.0089` in Main Text ↔ `-0.00891` in a Supplementary Table, strictly preserving sign and unit) plus `--old-supp` multiset partial occurrence-drop detection to catch silent losses of repeated numerals that survive set-based diffing.
   - Strict sign and unit-class preservation (`+0.115` ≠ `-0.115`, `5.2%` ≠ `5.2×`, `302k` ≠ `302`) plus `added_or_mutated` detection to catch digit typos and hallucinated numbers.
 - **`check_integrity.py`**
-  - Pre-flight density & hygiene triage so repeated runs on already-polished drafts converge cleanly without churn.
-  - Citation continuity, sequential first-appearance ordering, `REFERENCES.md` alignment, and exclusion of footnotes (`[^1]`), `[0, 1]` intervals, and reference-style links (`[label][1]`).
+  - Pre-flight density & hygiene triage (with `--show-all` and offending trigger line numbers in both pre-flight and post-polish modes) so repeated runs on already-polished drafts converge cleanly without churn.
+  - Citation continuity, sequential first-appearance ordering, `REFERENCES.md` alignment, and exclusion of footnotes (`[^1]`), `[0, 1]` intervals, and defined Markdown reference links (`[label][1]` with `[1]: <url>`) without misparsing bracketed-acronym citations (`[AUC][26]`).
   - Singular and plural cross-reference tracking (`Fig.`, `Extended Data Fig.`, `Extended Data Table`, `Table`, `Supplementary Fig./Table/Note`, ranges, and Oxford commas) plus target verification in `SUPPLEMENTARY.md`.
-  - Acronym retention (detects definitions accidentally stripped during de-densification as a `BLOCKER`) and used-before-defined checks.
+  - Acronym retention (detects definitions accidentally stripped during de-densification as a `BLOCKER`) and used-before-defined checks (ignoring hyphen-joined proper tool names such as `ToolX-MSA`).
   - Hygiene & markup checks across both unwrapped and hard-wrapped paragraphs: em-dashes, >60-word body sentences, mixed UK/US spelling pairs, high-signal AI tells, and unbalanced `()`, `[]`, `` ` ``, `**`, and `*`.
   - Separates **new regressions** (`BLOCKER`, exit code `1`) from **pre-existing baseline issues** (`WARNING`).
 
