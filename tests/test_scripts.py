@@ -272,6 +272,46 @@ class TestAuditNumbers(unittest.TestCase):
         self.assertEqual(m_an["sentences"], d_ci["body_sentences"])
         self.assertEqual(d_ci["body_sentences"], 1)
 
+    def test_v111_citations_panels_decades_sci_notation_and_body_safety(self):
+        # H3: real citations after numbers & "in [1, 2]" stripped; CI:/IQR = intervals preserved
+        s_cite = (
+            "Values increased by 20% [12, 13]. Published in 2024 [3–5]. Accuracy reached 0.85 [1, 2]. "
+            "As shown in [6, 7], 95% CI: [12, 18] and IQR = [4, 9] held."
+        )
+        got_cite = set(an.extract_numbers_with_context(s_cite).keys())
+        self.assertEqual(got_cite, {"20%", "2024", "0.85", "95%", "12", "18", "4", "9"})
+
+        # H4: panel letters (Fig. 3B/3g/3h/3m/3s) and decades/ages (1990s, their 50s) are not quantities
+        s_panel = "Fig. 3A vs Fig. 3B vs Fig. 3b vs Fig. 3g vs Fig. 3G vs Fig. 3h vs Fig. 3m vs Fig. 3s in the 1990s and patients in their 50s (10s pulse)."
+        self.assertEqual(set(an.extract_numbers_with_context(s_panel).keys()), {"10s"})
+
+        # M1: scientific notation variants, Greek mu, ASCII hyphen %-range, 3X3 grid, compound unit ng/mL
+        s_sci = r"2x10⁵, 2x10⁻⁵, 2x10^{-5}, 10^{−6}, 2\times10^{-7}, 1e–5, 10%-20%, 5µg vs 5μg, 3X3 grid, 100ng/mL."
+        got_sci = set(an.extract_numbers_with_context(s_sci).keys())
+        self.assertEqual(got_sci, {"2e5", "2e-5", "1e-6", "2e-7", "1e-5", "10%", "20%", "5µg", "3", "100ng/mL"})
+
+        # H7 & M3: real body paragraphs must NOT be dropped, back-matter headings stripped, ## References excluded from numbers
+        doc_body = (
+            "## Results\n\n"
+            "**R**² = 0.85 across 12 cohorts.\n\n"
+            "¹³C-labeled glucose tracing revealed 44% flux.\n\n"
+            "*Note that all 12 cohorts showed concordant effects.*\n\n"
+            "**Figure 1** summarizes the workflow.\n\n"
+            "**Figure 1.** Caption line.\n"
+            "- Body bullet after caption.\n\n"
+            "## STAR★Methods\n\nMethods 999.\n\n"
+            "## Supporting Information\n\nSupp 888.\n\n"
+            "## **Methods**\n\nFormatted methods 777.\n\n"
+            "# References\n\n1. Author (2024) Vol 55.\n"
+        )
+        m_an = an.prose_metrics(an.strip_methods_and_legends(doc_body))
+        d_ci = ci.compute_density(doc_body)
+        self.assertEqual(d_ci["body_sentences"], 5)
+        self.assertEqual(m_an["words"], d_ci["body_words"])
+        self.assertEqual(m_an["sentences"], d_ci["body_sentences"])
+        self.assertNotIn("55", an.extract_numbers_with_context(doc_body))
+        self.assertNotIn("2024", an.extract_numbers_with_context(doc_body))
+
 
 class TestCheckIntegrity(unittest.TestCase):
     def test_hard_wrapped_markdown_and_tables(self):
@@ -476,23 +516,32 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertIn("Pass 3 (humanizer):  SURGICAL_OR_SKIP", r_pre.stdout)
 
     def test_xrefs_singular_guard_s_prefix_ranges_and_supp_figs(self):
-        # H4: singular refs must not greedily capture following numbers; S-prefix, ranges >20, and Supp Figs work
+        # H2 & H4 & M5: no digit backtracking, no greedy clause capture, cross-style Table S1 == Supplementary Table 1,
+        # ranges >20, inline code & ## References excluded, and supp_has_figs requires actual figure headings/captions
         txt = (
             "As shown in Supplementary Note 1, 42 samples failed (Supplementary Table 2, 30–35% higher). "
-            "See Table S1, Fig. S2, Supplementary Table S3, Supplementary Fig. 9, and Supplementary Tables 1–25."
+            "Figs. 1 and 50% of cells expressed it; Figs. 1, 24.5-fold gain; Fig. 1-20% drop. "
+            "See Supplementary Tables 1 and 20 cohorts were analyzed; Extended Data Figs. 1–3, and 50 samples were sequenced. "
+            "See Table S1, Fig. S2, Supplementary Table S3, Supplementary Fig. 9, `Table 99`, and Supplementary Tables 1–25.\n\n"
+            "## References\n\n1. Author. Supplementary Table 88 (2024).\n"
         )
         bases = ci.extract_xref_bases(txt)
-        self.assertNotIn("Supplementary Note 42", bases)
-        self.assertNotIn("Supplementary Table 30", bases)
-        self.assertIn("Supplementary Table S1", bases)
-        self.assertIn("Supplementary Fig. S2", bases)
-        self.assertIn("Supplementary Table S3", bases)
-        self.assertIn("Supplementary Fig. 9", bases)
+        for bad in ("Supplementary Note 42", "Supplementary Table 30", "Fig. 5", "Fig. 2", "Extended Data Fig. 50", "Table 99", "Supplementary Table 88"):
+            self.assertNotIn(bad, bases)
+        self.assertNotIn("Supplementary Table 20", ci.extract_xref_bases("See Supplementary Tables 1 and 20 cohorts were analyzed."))
+        # Cross-style canonicalization: Table S1 == Supplementary Table 1; Fig. S2 == Supplementary Fig. 2
+        self.assertEqual(ci.extract_xref_bases("See Table S1 and Fig. S2."), {"Supplementary Table 1", "Supplementary Fig. 2"})
+        self.assertEqual(ci.extract_xref_bases("See Supplementary Table 1 and Supplementary Figure 2."), {"Supplementary Table 1", "Supplementary Fig. 2"})
         self.assertIn("Supplementary Table 25", bases)
 
-        supp_with_figs = "## Supplementary Note 1\n## Supplementary Tables 1–25\n## Table S1\n## Supplementary Table S3\n## Supplementary Fig. 1\n"
-        missing = ci.find_missing_supp_targets(bases, supp_with_figs)
-        self.assertEqual(missing, ["Supplementary Fig. 9", "Supplementary Fig. S2"])
+        # Incidental prose mention of Supplementary Fig. 1 must NOT trigger missing_supp_targets for separate-PDF figures
+        supp_prose_only = "## Supplementary Note 1\n## Supplementary Tables 1–25\nAs shown in Supplementary Fig. 1 (separate PDF).\n"
+        self.assertEqual(ci.find_missing_supp_targets(bases, supp_prose_only), [])
+
+        # Actual figure heading DOES activate Supplementary Fig. verification
+        supp_with_fig_hdr = "## Supplementary Note 1\n## Supplementary Tables 1–25\n## Supplementary Fig. 1\nCaption.\n"
+        missing = ci.find_missing_supp_targets(bases, supp_with_fig_hdr)
+        self.assertEqual(missing, ["Supplementary Fig. 2", "Supplementary Fig. 9"])
 
     def test_embedded_references_inline_code_and_table_em_dashes(self):
         # H6 & M3: embedded ## References must not hide dropped citations or trigger UK/US spelling;
@@ -583,6 +632,63 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(r.returncode, 0)
             self.assertIn("PRE-EXISTING BASELINE ISSUES", r.stdout)
             self.assertNotIn("BLOCKERS (NEW REGRESSIONS)", r.stdout)
+
+    def test_v111_markup_parity_currency_citations_acronyms_pvals_and_spelling(self):
+        # H1, H6, M6: valid italic/bold ending in digits/%, superscripts, currency $5/$10, \$, escaped \`, [0%, 100%), x*/y*
+        ok_markup = (
+            "## Results\n\n"
+            "We analyzed *Figure 1*, *P < 0.05*, (*n = 100*), **Method 3.0**, *Method 3.0*, **20%**, *95%*, "
+            "*R²*, **R²**, **P < 0.01**, and (***P* < 0.05**). "
+            "The assay costs $5 (or $10 with QC) and \\$5 (or \\$10 with QC). "
+            "Literal escaped backtick \\` with [0%, 100%), ratio x*/y*, and threshold x*=0.5.\n\n"
+            "## Methods\n\n---\n\n---\n\n---\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(ok_markup), [])
+        # Horizontal rules inside Methods must not trigger body AI tells
+        self.assertEqual(ci.check_hygiene(ok_markup, ok_markup)["ai_tell_hits"], [])
+
+        # H3 & LOW: "in [1, 2]" kept as citation; CI:/IQR = excluded; ref-link def under ## References recognized
+        cite_doc = (
+            "## Results\n\n"
+            "As shown in [1, 2] and reviewed in [3–5], 95% CI: [12, 18] and IQR = [4, 9] held ([our tool][9]).\n\n"
+            "## References\n\n"
+            "[9]: https://example.org/tool\n"
+            "1. Ref one.\n"
+        )
+        self.assertEqual(ci.parse_citations(cite_doc), [1, 2, 3, 4, 5])
+
+        # H5 & M2: hard-wrapped 80-col acronyms, 3-char plural TFs -> TF, bio acronyms (Treg/ChIP-seq/Hi-C/LoF/CpG/IgG/CRISPRi/RNAi/RNAPII/FDR:),
+        # self-referencing expansion (WASP2), and ignoring ## References / inline code
+        acr_doc = (
+            "## Results\n\n"
+            "We measured area under the receiver operating characteristic curve\n"
+            "(AUROC), expression quantitative trait\n"
+            "loci (eQTLs), and transcription\n"
+            "factors (TFs). Also regulatory T (Treg), chromatin immunoprecipitation sequencing (ChIP-seq), "
+            "chromosome conformation capture (Hi-C), loss of function (LoF), cytosine-phosphate-guanine (CpG), "
+            "immunoglobulin G (IgG), CRISPR interference (CRISPRi), RNA interference (RNAi), "
+            "RNA polymerase II (RNAPII), false discovery rate (FDR: 5%), and the WASP2 allele-specific pipeline (WASP2). "
+            "Code `false discovery rate (QVAL)` is ignored.\n\n"
+            "## References\n\n"
+            "1. Smith. Genome-wide association study (GWAS) in blood (2024).\n"
+        )
+        defs = ci.extract_defined_acronyms(acr_doc)
+        for k in ("AUROC", "eQTLs", "TFs", "Treg", "ChIP-seq", "Hi-C", "LoF", "CpG", "IgG", "CRISPRi", "RNAi", "RNAPII", "FDR", "WASP2"):
+            self.assertIn(k, defs)
+        self.assertNotIn("QVAL", defs)
+        self.assertNotIn("GWAS", defs)
+        self.assertEqual(ci.find_used_before_defined(acr_doc, defs), [])
+        # Changing (TFs) -> (TF) must NOT flag TFs as lost_definitions_still_used
+        acr_tf_old = "We studied transcription factors (TFs). Many TFs bind.\n"
+        acr_tf_new = "We studied transcription factor (TF). Many TFs bind.\n"
+        self.assertEqual(ci.check_acronyms(acr_tf_old, acr_tf_new)["lost_definitions_still_used"], [])
+
+        # M4: HTML tags P<sub>1</sub> / P<sup>+</sup> must NOT count as stacked P-values
+        self.assertEqual(ci.PVAL_RE.findall("Promoter P<sub>1</sub>, P<sub>2</sub>, P<sup>+</sup>, and P<sup>2+</sup>."), [])
+
+        # LOW: sentence-initial `Modeling of` vs `modelling` caught as mixed UK/US spelling
+        mix_doc = "Modeling of gene expression showed improved modelling.\n"
+        self.assertEqual(len(ci.check_hygiene(mix_doc, mix_doc)["mixed_uk_us_spelling"]), 1)
 
 
 if __name__ == "__main__":

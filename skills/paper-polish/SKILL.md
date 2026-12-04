@@ -176,8 +176,9 @@ Use its `Recommended Pass Scope` output (`FULL` vs `TARGETED`/`SURGICAL` vs
 needed surgical fixes and verify with Pass 4.
 
 ### Pass 1 — Lossless De-Densification (`scidedense`)
-- **If Pre-Flight recommends `SKIP`** (no Supplement, or draft already satisfies
-  absolute density targets and word budget): skip Pass 1 edits.
+- **If Pre-Flight recommends `SKIP`** (standalone edit without a Supplement, or
+  draft already satisfies absolute density targets and word budget): skip Pass 1
+  edits.
 - **If `TARGETED`:** inspect only the dense trigger sentences listed by
   Pre-Flight and relocate strictly Rule-2 bloat; leave clean paragraphs untouched.
 - **If `FULL`:** read the installed `scidedense` skill (`SKILL.md`) and run its
@@ -189,6 +190,7 @@ needed surgical fixes and verify with Pass 4.
      checked too):
      ```bash
      python3 <scidedense_dir>/scripts/audit_numbers.py \
+       --show-all \
        --old <run_tmp>/baseline_draft.md \
        --new <draft_path> \
        [--old-supp <run_tmp>/baseline_supp/<supp_name>] \
@@ -245,6 +247,7 @@ Run the relevant checks below (plus any workspace-local verifier such as
    `<run_tmp>/baseline_draft.md`):
    ```bash
    python3 <scidedense_dir>/scripts/audit_numbers.py \
+     --show-all \
      --old <run_tmp>/baseline_draft.md \
      --new <draft_path> \
      [--old-supp <run_tmp>/baseline_supp/<supp_name>] \

@@ -12,7 +12,7 @@ Two modes:
      Audits citations, singular & plural Fig/Supp cross-references, acronym
      retention (incl. value-bearing, slash, and plural definitions) and
      used-before-defined order, prose/markup hygiene (backticks, parens, square
-     brackets, bold `**`), and separates NEW REGRESSIONS (-> BLOCKER) from
+     brackets, bold `**`, and italic `*`), and separates NEW REGRESSIONS (-> BLOCKER) from
      PRE-EXISTING baseline issues (-> WARNING).
 
 Usage:
@@ -44,6 +44,19 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
 # Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, Oxford commas, and wrapped lines)
+# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold`.
+# `_XCONT_GUARD` stops plural `,`/`and` continuations from swallowing unrelated clause counts (`and 20 cohorts`).
+_XID = r"S?\d+[a-z]?(?!(?:[0-9A-Za-z%×]|\.\d|-fold\b))"
+_XCONT_OK = (
+    r"(?="
+    r"[\s]*[),.;:\]\[\-–—]|$"
+    r"|\s+(?:and|or|in|of|to|for|on|at|by|with|from|as|vs\.?|versus|respectively|also"
+    r"|show(?:s|ed|ing)?|compare(?:s|d)?|list(?:s|ed)?|report(?:s|ed)?|provide(?:s|d)?"
+    r"|contain(?:s|ed)?|summari[sz]e(?:s|d)?|present(?:s|ed)?|display(?:s|ed)?|give(?:s|n)?|gave"
+    r"|confirm(?:s|ed)?|demonstrate(?:s|d)?|illustrate(?:s|d)?|depict(?:s|ed)?|detail(?:s|ed)?"
+    r"|are|were|is|was|have|had|can|may|will|highlight(?:s|ed)?|reveal(?:s|ed)?|test(?:s|ed)?)\b"
+    r")"
+)
 XREF_PLURAL_RE = re.compile(
     r"\b("
     r"Extended\s+Data\s+(?:Figs\.|Figures|Tables)"
@@ -51,7 +64,7 @@ XREF_PLURAL_RE = re.compile(
     r"|Supp\.?\s*(?:Figs\.|Figures|Tables|Notes)"
     r"|Figs\.|Figures|Tables"
     r")\s*"
-    r"(S?\d+[a-z]?(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*S?\d+[a-z]?(?!(?:[%×]|\.\d)))*)"
+    rf"({_XID}(?:\s*[–\-]\s*{_XID})?(?:\s*(?:,\s*and\b|,|\band\b)\s*{_XID}(?:\s*[–\-]\s*{_XID})?{_XCONT_OK})*)"
 )
 XREF_SINGULAR_RE = re.compile(
     r"\b("
@@ -60,42 +73,48 @@ XREF_SINGULAR_RE = re.compile(
     r"|Supp\.?\s*(?:Fig\.|Figure|Table|Note)"
     r"|Fig\.|Figure|Table"
     r")\s*"
-    r"(S?\d+[a-z]?(?:\s*[–\-]\s*S?\d+[a-z]?(?!(?:[%×]|\.\d)))?)"
+    rf"({_XID}(?:\s*[–\-]\s*{_XID})?)"
 )
 
 # Acronym definitions inside () or []:
-# Matches (AUC), (AUCs; +0.138), (FDR, 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs), (qPCR 90.1), (SuRE), (RNA-seq)
+# Matches (AUC), (AUCs; +0.138), (FDR: 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs),
+# (qPCR 90.1), (SuRE), (RNA-seq), (ChIP-seq), (Hi-C), (LoF), (CpG), (IgG), (Treg), (CRISPRi), (RNAi)
 MIXED_ACR_DEF_RE = re.compile(
     r"[\(\[]"
     r"("
     r"[a-z]{1,4}[A-Z][A-Za-z0-9\-]{1,10}s?"
-    r"|[A-Z][a-z]{1,2}[A-Z]{2,5}s?"
-    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s)?"
+    r"|[A-Z][a-z]{1,2}-?[A-Z][A-Za-z0-9\-]{0,8}s?"
+    r"|T(?:regs?|h\d+)"
+    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s|i)?"
     r"|[A-Z]/[A-Z]"
     r"|[A-Z]{2,5}\d+"
     r")"
-    r"(?=[\)\];,]|\s+(?:[≤≥=<>~±\d\*]|versus\b|vs\b))"
+    r"(?=[\)\];,:]|\s+(?:[≤≥=<>~±\d\*]|versus\b|vs\b))"
 )
 
 PVAL_RE = re.compile(
-    r"(?:\*[Pp]\*|\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*[=<>≤≥]"
+    r"(?:\*[Pp]\*|\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*(?:[=>≤≥]|<(?![A-Za-z/]))"
 )
 
 NON_BODY_HEADING_RE = re.compile(
     r"^(?:\d+(?:\.\d+)*\.?\s+)?"
     r"(?:"
-    r"(?:online\s+|star\s+|materials\s+and\s+|experimental\s+)?methods\b"
+    r"(?:online\s+|star\s*[★*]?\s*|materials\s+and\s+|experimental\s+)?methods\b"
     r"|(?:main\s+)?figure\s+legends?\b"
     r"|extended\s+data\b"
+    r"|supporting\s+information\b"
+    r"|supplementary\s+(?:information|materials?)\b"
     r"|references\b|bibliography\b"
     r"|acknowledg(?:e?ments?)?\b"
     r"|author\s+contributions?\b"
-    r"|competing\s+interests?\b"
-    r"|data\s+availability\b"
+    r"|competing\s+(?:financial\s+)?interests?\b"
+    r"|declaration\s+of\s+interests?\b"
+    r"|data\s+(?:and\s+code\s+)?availability\b"
     r"|code\s+availability\b"
+    r"|resource\s+availability\b"
     r"|reporting\s+summary\b"
     r"|funding\b"
-    r"|ethics\s+statement\b"
+    r"|ethics(?:\s+(?:statement|declarations?))?\b"
     r")",
     re.IGNORECASE,
 )
@@ -209,8 +228,12 @@ def strip_non_prose(text: str) -> str:
     return t
 
 
+def _clean_heading_text(raw: str) -> str:
+    return re.sub(r"[*_`]+", "", raw).strip()
+
+
 def strip_references_section(text: str) -> str:
-    """Mask embedded ## References / ## Bibliography sections with empty lines to preserve 1-based line numbers."""
+    """Mask embedded References / Bibliography sections (#/##/###) with empty lines to preserve 1-based line numbers."""
     out: list[str] = []
     skip_level: int | None = None
     in_code = False
@@ -221,10 +244,10 @@ def strip_references_section(text: str) -> str:
             out.append("\n" if (skip_level is not None and ln.endswith("\n")) else ("" if skip_level is not None else ln))
             continue
         if not in_code:
-            m = re.match(r"^(#{2,3})\s+(.+?)\s*$", ln)
+            m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
             if m:
                 lvl = len(m.group(1))
-                sec = m.group(2).strip()
+                sec = _clean_heading_text(m.group(2))
                 if skip_level is not None and lvl <= skip_level:
                     skip_level = None
                 if skip_level is None and REFERENCES_HEADING_RE.match(sec):
@@ -242,14 +265,16 @@ FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
 INLINE_NON_BODY_PARA_RE = re.compile(
     r"^(?:"
     r"!\[|"
-    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\b|"
-    r"\*(?:Abbreviations|Note|Notes|Dimensions|†|‡)|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\s*[.:|—–]|"
+    r"\*(?:Abbreviations|Note|Notes)\s*[:.]|"
+    r"\*Dimensions\b[^\n]*Abbreviations:|"
+    r"\*[†‡]|"
     r"(?:Abbreviations|Note|Notes|Correspondence):|"
     r"\*\*Correspondence:|"
     r"[†‡]|"
     r"\*?e-mail:|"
-    r"[¹²³⁴⁵⁶⁷⁸⁹]\S|"
-    r"\*\*[^*\n]+\*\*[¹²³⁴⁵⁶⁷⁸⁹\*]"
+    r"[¹²³⁴⁵⁶⁷⁸⁹][A-Z]|"
+    r"\*\*[A-Z][a-z]+(?:\s+[A-Z]\.?|\s+[A-Za-z\-]+)+\*\*[¹²³⁴⁵⁶⁷⁸⁹]"
     r")",
     re.IGNORECASE,
 )
@@ -304,10 +329,10 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
             flush()
             if body_only:
                 lvl = len(m.group(1))
-                sec = m.group(2).strip()
+                sec = _clean_heading_text(m.group(2))
                 if skip_level is not None and lvl > skip_level:
                     continue
-                if lvl >= 2 and NON_BODY_HEADING_RE.match(sec):
+                if (lvl >= 2 and NON_BODY_HEADING_RE.match(sec)) or (lvl == 1 and REFERENCES_HEADING_RE.match(sec)):
                     skip_level = lvl
                     continue
                 if skip_level is not None and lvl <= skip_level:
@@ -433,11 +458,11 @@ def compute_density(text: str) -> dict:
 
 
 def parse_citations(text: str) -> list[int]:
-    # Strip embedded ## References section, code fences, inline code, and defined Markdown
-    # reference-style links `[label][N]` (keeping `[acronym][26]` as real citations).
+    # Discover Markdown reference-link definitions `[N]: <url>` across the whole file
+    # (including under ## References) before masking embedded ## References prose.
+    full_no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
+    defined_ref_links = set(MD_REF_DEF_RE.findall(full_no_code))
     body_text = strip_references_section(text)
-    no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(body_text))
-    defined_ref_links = set(MD_REF_DEF_RE.findall(no_code))
     clean = INLINE_CODE_RE.sub(" ", strip_non_prose(body_text))
     if defined_ref_links:
         clean = MD_REF_DEF_RE.sub(" ", clean)
@@ -448,14 +473,21 @@ def parse_citations(text: str) -> list[int]:
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
         grp = m.group(1)
-        # Reject closed numeric intervals like [0, 1], CI/IQR intervals like `95% CI [12–18]`, or padded brackets
+        # Reject closed numeric intervals like [0, 1], CI/IQR intervals (`95% CI: [12, 18]`),
+        # straddling point-estimate intervals (`Median 45 [32, 58]`), or padded brackets.
         if not grp or grp[0].isspace():
             continue
-        if any(int(x) == 0 for x in re.findall(r"\d+", grp)):
+        nums = [int(x) for x in re.findall(r"\d+", grp)]
+        if any(x == 0 for x in nums):
             continue
-        before = clean[max(0, m.start() - 25):m.start()]
-        if re.search(r"\b(?:CI|CIs|IQR|interval|range|in)\s*$", before, re.IGNORECASE) and ("," in grp or "–" in grp or "-" in grp):
-            continue
+        before = clean[max(0, m.start() - 30):m.start()]
+        if ("," in grp or "–" in grp or "-" in grp):
+            if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+                continue
+            if len(nums) == 2 and nums[0] < nums[1]:
+                m_prev = re.search(r"(-?\d+(?:\.\d+)?)%?\s+$", before)
+                if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
+                    continue
         for part in re.split(r"\s*,\s*", grp.strip()):
             rng = re.split(r"\s*[–\-]\s*", part)
             if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
@@ -549,12 +581,13 @@ def canonical_xref_prefix(prefix: str) -> str:
 
 def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
     def norm_label(pref: str, s_flag: str, num: int) -> str:
+        # Canonicalize `Table S1`, `Supplementary Table S1`, and `Supplementary Table 1` identically
+        # (and likewise `Fig. S1` == `Supplementary Fig. S1` == `Supplementary Fig. 1`).
         if s_flag:
             if pref == "Table":
                 pref = "Supplementary Table"
             elif pref == "Fig.":
                 pref = "Supplementary Fig."
-            return f"{pref} S{num}"
         return f"{pref} {num}"
 
     for part in re.split(r"\s*(?:,\s*and\b|,|\band\b)\s*", nums_spec):
@@ -581,9 +614,12 @@ def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
             bases.add(norm_label(prefix, num_m.group(1), int(num_m.group(2))))
 
 
-def extract_xref_bases(text: str) -> set[str]:
-    """Extract canonical base targets (ignoring YAML/HTML comments/code fences, keeping link labels)."""
-    clean = MD_LINK_TEXT_RE.sub(r"\1", CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text)))
+def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
+    """Extract canonical base targets (ignoring YAML/HTML comments/code fences/## References, keeping link labels)."""
+    no_refs = strip_references_section(strip_yaml_frontmatter(text))
+    clean = MD_LINK_TEXT_RE.sub(r"\1", CODE_FENCE_RE.sub(" ", no_refs))
+    if strip_inline_code:
+        clean = INLINE_CODE_RE.sub(" ", clean)
     bases: set[str] = set()
     # Match plural multi-number specs first, masking them so singular regex doesn't re-match inside them
     occupied: list[tuple[int, int]] = []
@@ -597,13 +633,19 @@ def extract_xref_bases(text: str) -> set[str]:
     return bases
 
 
+SUPP_FIG_HEADING_RE = re.compile(
+    r"(?m)^(?:#{1,4}\s+[^\n]*|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|Fig\.?\s*S\d+)",
+    re.IGNORECASE,
+)
+
+
 def find_missing_supp_targets(bases: set[str], supp_text: str) -> list[str]:
     if not supp_text:
         return []
     missing = []
     supp_norm = re.sub(r"\s+", " ", supp_text)
-    supp_bases = extract_xref_bases(supp_text)
-    supp_has_figs = any(b.startswith("Supplementary Fig.") for b in supp_bases)
+    supp_bases = extract_xref_bases(supp_text, strip_inline_code=False)
+    supp_has_figs = bool(SUPP_FIG_HEADING_RE.search(supp_text))
     for lbl in sorted(bases):
         is_supp_target = (
             lbl.startswith("Supplementary Table")
@@ -637,17 +679,24 @@ def check_xrefs(old_text: str, new_text: str, supp_text: str) -> dict:
     }
 
 
+def _clean_for_acronyms(text: str) -> str:
+    """Strip YAML/comments/code fences/## References and mask inline code preserving offsets and line numbers."""
+    t = strip_non_prose(strip_references_section(text))
+    return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), t)
+
+
 def extract_defined_acronyms(text: str) -> dict[str, int]:
     """Return acronym -> character offset of earliest parenthetical definition in prose."""
-    clean = strip_non_prose(text)
+    clean = _clean_for_acronyms(text)
     defs: dict[str, int] = {}
     for m in MIXED_ACR_DEF_RE.finditer(clean):
         acr = m.group(1)
         if len(acr) < 2:
             continue
-        # Ensure an expansion phrase in the current sentence precedes '(' or '['
-        prefix = re.split(r"[.!?\n]", clean[max(0, m.start() - 80):m.start()])[-1]
-        if not re.search(r"[A-Za-z]{3,}(?:[\s\-]+\d+)?\s*$", prefix):
+        # Ensure an expansion phrase in the current sentence/paragraph precedes '(' or '['
+        # (allow single `\n` line wraps in 80-col Markdown; split only on sentence end or blank line)
+        prefix = re.split(r"[.!?]|\n[ \t]*\n", clean[max(0, m.start() - 90):m.start()])[-1]
+        if not re.search(r"[A-Za-z]+(?:[\s\-]+\d+)?\s*$", prefix):
             continue
         # Require an ordered character match against the preceding expansion phrase so
         # non-defining parentheticals like "the aligner (BLAST)" or "(RMSD <= 0.5)" are not
@@ -690,11 +739,11 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
             if not matched:
                 continue
         else:
-            # Plain `(ACR)`: allow broad scientific abbreviations (incl. Greek/non-exact like `Treg`, `cDC2`, `pDC`)
+            # Plain `(ACR)`: allow broad scientific abbreviations (incl. `Treg`, `cDC2`, `Hi-C`)
             # while rejecting obvious non-defining mentions like "the aligner (BLAST)" where the phrase shares
-            # neither an initial anchor nor >=2 ordered acronym letters.
-            first_upper = next((ch.lower() for ch in base if ch.isupper()), letters[0])
-            has_initial = any(w.startswith(letters[0]) or w.startswith(first_upper) for w in prev_words)
+            # neither an uppercase/initial anchor nor >=2 ordered acronym letters.
+            anchor_chars = {letters[0]} | {ch.lower() for ch in base if ch.isupper()}
+            has_initial = any(w[0] in anchor_chars for w in prev_words)
             joined_prev = " ".join(prev_words)
             li = 0
             pos = 0
@@ -712,14 +761,14 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
 
 def acr_variants(acr: str) -> list[str]:
     out = [acr]
-    if acr.endswith("s") and len(acr) >= 4 and not acr.endswith("ss"):
+    if acr.endswith("s") and not acr.endswith("ss") and (len(acr) >= 4 or (len(acr) == 3 and acr[-2].isupper())):
         out.append(acr[:-1])
     return out
 
 
 def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
     """Flag acronyms used bare in prose earlier than their earliest parenthetical definition."""
-    clean = strip_non_prose(text)
+    clean = _clean_for_acronyms(text)
     masked_lines = []
     in_fenced_div = False
     in_inline_non_body = False
@@ -765,6 +814,11 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
                 if re.search(r"[A-Z][A-Za-z0-9]*-$", masked[max(0, m.start() - 30):m.start()]):
                     continue
             if m.start() + 5 < def_pos:
+                # Ignore self-referencing expansion phrases immediately preceding `(ACR)`, e.g.
+                # `the WASP2 allele-specific pipeline (WASP2)` (no clause/sentence break within 60 chars)
+                between = clean[m.end():def_pos]
+                if (def_pos - m.start()) <= 60 and not re.search(r"[.!?;:\n]", between):
+                    continue
                 first_line = clean[:m.start()].count("\n") + 1
                 def_line = clean[:def_pos].count("\n") + 1
                 issues.append({"acronym": acr, "first_used_line": first_line, "defined_line": def_line})
@@ -799,12 +853,16 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
 
 
 def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
-    """Strip CommonMark inline code spans (supporting multi-backtick spans like ``foo ` bar``); returns (stripped, has_unclosed)."""
+    """Strip CommonMark inline code spans (supporting escaped `\\`` and multi-backtick spans); returns (stripped, has_unclosed)."""
     out: list[str] = []
     i = 0
     n = len(para)
     unclosed = False
     while i < n:
+        if para[i] == "\\" and i + 1 < n and para[i + 1] == "`":
+            out.append(" ")
+            i += 2
+            continue
         if para[i] == "`":
             j = i
             while j < n and para[j] == "`":
@@ -836,6 +894,40 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
     return "".join(out), unclosed
 
 
+_NON_MARKUP_STAR_RE = re.compile(
+    r"(?:"
+    r"(?<=[¹²³⁴⁵⁶⁷⁸⁹%])(\*{1,3})"
+    r"|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})"
+    r"|(?<![\w*])[A-Za-z](\*)"
+    r")(?=[\s,.;:)\]/=]|$)"
+)
+
+
+def _strip_non_markup_stars(text_s: str) -> str:
+    """
+    Parity-aware exemption for trailing scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
+    `0.001***`, `x*`, `x*/y*`, `x*=0.5`): strips a candidate trailing star run ONLY when
+    preceding bold/italic counts are even, so closing markup like `*Figure 1*`, `*P < 0.05*`,
+    `**20%**`, `*R²*`, `**P < 0.01**`, and `*J. R. Stat. Soc. B*` stays balanced.
+    """
+    out_parts: list[str] = []
+    last = 0
+    for m in _NON_MARKUP_STAR_RE.finditer(text_s):
+        grp_idx = 1 if m.group(1) is not None else (2 if m.group(2) is not None else 3)
+        star_start, star_end = m.start(grp_idx), m.end(grp_idx)
+        k = star_end - star_start
+        bold_add, italic_add = k // 2, k % 2
+        prefix_so_far = "".join(out_parts) + text_s[last:star_start]
+        prior_runs = [len(r.group(0)) for r in re.finditer(r"\*+", prefix_so_far)]
+        prior_bold = sum(r // 2 for r in prior_runs)
+        prior_italic = sum(r % 2 for r in prior_runs)
+        if (bold_add == 0 or prior_bold % 2 == 0) and (italic_add == 0 or prior_italic % 2 == 0):
+            out_parts.append(text_s[last:star_start])
+            last = star_end
+    out_parts.append(text_s[last:])
+    return "".join(out_parts)
+
+
 def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, str]]]:
     """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph."""
     unbalanced: list[tuple[dict, tuple[str, str]]] = []
@@ -850,12 +942,12 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
             add_issue("odd_backticks")
         # Strip complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
         clean_p = MD_LINK_RE.sub(" ", no_code)
-        # Strip display math `$$...$$` and inline `$...$` BEFORE checking parens/brackets/asterisks
+        # Strip display math `$$...$$` and Pandoc-style inline `$...$` (ignoring currency `$5` & `\$`)
         no_math = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean_p)
-        no_math = re.sub(r"\$[^$\n]+\$", " ", no_math)
-        # Exempt mathematical half-open numeric intervals like `[0, 1)` and `(0, 1]`
+        no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$(?!\d)", " ", no_math)
+        # Exempt mathematical half-open numeric intervals like `[0, 1)`, `(0, 1]`, `[0%, 100%)`
         # strictly on numeric endpoints so nested CIs like `(+18.4 pp [+13.5, +23.4])` stay untouched
-        _ep = r"[-+−]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|∞|inf)"
+        _ep = r"[-+−]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?|∞|inf)"
         no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
         no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
         if no_intervals.count("(") != no_intervals.count(")"):
@@ -868,25 +960,7 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
         # and literal filesystem/glob wildcards like `scripts/foo/*.py` or `dir/*/` (without touching `1/*k*`)
         no_sig = re.sub(r"(?<=[\(\s,;])\*{1,3}(?=[\)\s,;:])", "", no_esc)
         no_sig = re.sub(r"(?<=/)\*(?=\.[A-Za-z0-9]+|/|\s|$)|(?<=\s)\*(?=/)", "", no_sig)
-        # Exempt correspondence/significance trailing stars: `Jones²*`, `0.42*`, `P < 0.01**`, `0.001***`
-        # (careful not to strip closing bold `**` in `**Method 3.0**`)
-        no_sig = re.sub(r"(?<=[¹²³⁴⁵⁶⁷⁸⁹%])\*{1,3}(?=[\s,.;:)\]]|$)", "", no_sig)
-        no_sig = re.sub(r"(?<!\*)\b\d+(?:\.\d+)?(?:\*(?!\*)|\*{3}(?!\*))(?=[\s,.;:)\]]|$)", "0", no_sig)
-        no_sig = re.sub(r"(?<=[<≤=]\s)\d+(?:\.\d+)?\*\*(?=[\s,.;:)\]]|$)", "0", no_sig)
-        # Exempt optimal-variable `x*` only when an even number of italic `*` precede it (so `*J. R. Stat. Soc. B*` stays balanced)
-        def _strip_optimal_star(text_s: str) -> str:
-            out_parts: list[str] = []
-            last = 0
-            for m in re.finditer(r"(?<![\w*])([A-Za-z])\*(?=[\s,.;:)\]]|$)", text_s):
-                prefix_so_far = "".join(out_parts) + text_s[last:m.start()]
-                prior_italics = sum(len(r.group(0)) % 2 for r in re.finditer(r"\*+", prefix_so_far))
-                if prior_italics % 2 == 0:
-                    out_parts.append(text_s[last:m.start()])
-                    out_parts.append(m.group(1))
-                    last = m.end()
-            out_parts.append(text_s[last:])
-            return "".join(out_parts)
-        no_sig = _strip_optimal_star(no_sig)
+        no_sig = _strip_non_markup_stars(no_sig)
         # Decompose every asterisk run of length k into `k // 2` bold markers and `k % 2` italic markers
         # so valid nested `**bold *italic***` and `***bold italic***` balance cleanly.
         runs = [len(m.group(0)) for m in re.finditer(r"\*+", no_sig)]
@@ -914,7 +988,8 @@ def count_prose_spelling(word: str, prose: str) -> int:
             after = prose[m.end():m.end() + 12]
             if re.search(r"\b(?:[A-Z]|[a-z]{1,3}[A-Z])[A-Za-z0-9\-]*[ \t]+$", before):
                 continue
-            if re.match(r"[ \t]+(?:of|for)\b", after):
+            # Mid-sentence proper institution like `the Center for Genomics` (not sentence-initial `Modeling of ...`)
+            if before.strip() and not re.search(r"[.!?]\s*$", before) and re.match(r"[ \t]+(?:of|for)\b", after):
                 continue
         count += 1
     return count
@@ -954,14 +1029,30 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
             mixed_spelling.append({"uk": uk, "uk_count": n_uk, "us": us, "us_count": n_us})
 
     ai_hits = []
-    # 1. Decorative horizontal rules (outside YAML frontmatter & code fences)
+    # 1. Decorative horizontal rules in body prose (outside YAML frontmatter, code fences, and non-body sections)
     in_code = False
+    skip_hr_level: int | None = None
     for i, ln in enumerate(strip_yaml_frontmatter(new_text).splitlines(), 1):
-        if ln.lstrip().startswith("```"):
+        s = ln.strip()
+        if s.startswith("```"):
             in_code = not in_code
             continue
-        if not in_code and ln.strip() in ("---", "***", "___"):
-            ai_hits.append({"line": i, "kind": "horizontal_rule", "match": ln.strip()})
+        if in_code:
+            continue
+        mh = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
+        if mh:
+            lvl = len(mh.group(1))
+            sec = _clean_heading_text(mh.group(2))
+            if skip_hr_level is not None and lvl > skip_hr_level:
+                continue
+            if (lvl >= 2 and NON_BODY_HEADING_RE.match(sec)) or (lvl == 1 and REFERENCES_HEADING_RE.match(sec)):
+                skip_hr_level = lvl
+                continue
+            if skip_hr_level is not None and lvl <= skip_hr_level:
+                skip_hr_level = None
+            continue
+        if skip_hr_level is None and s in ("---", "***", "___"):
+            ai_hits.append({"line": i, "kind": "horizontal_rule", "match": s})
     # 2. Phrase-level AI tells across joined body paragraphs (catches wrapped patterns without flagging Methods/Legends/Refs)
     for line_no, para in iter_paragraphs(new_text, body_only=True):
         clean_p = INLINE_CODE_RE.sub(" ", MD_LINK_RE.sub(" ", para))

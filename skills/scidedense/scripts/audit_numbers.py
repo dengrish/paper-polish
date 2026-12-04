@@ -31,23 +31,24 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, l
 from pathlib import Path
 
 SUP_EXP_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
-MINUS_TRANS = str.maketrans({"−": "-", "—": " "})
+MINUS_TRANS = str.maketrans({"−": "-", "—": " ", "μ": "µ"})
 
 # Strip non-data superscripts on statistical/biological symbols (e.g. *R*², R^2, χ², σ⁷⁰, s⁻¹)
 SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[-+]?\d+\}?")
 
 # Normalize Unicode superscript exponents & LaTeX braces on base 10
-# (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2.31 \times 10^{-7} -> 2.31 × 10^-7)
-LATEX_TIMES_RE = re.compile(r"\\times\b")
-LATEX_TEN_EXP_RE = re.compile(r"(?<![A-Za-z0-9_])10\^\{([-+]?\d+)\}")
-TEN_UNICODE_EXP_RE = re.compile(r"(?<![A-Za-z0-9_])10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+# (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2x10⁻⁵ -> 2x10^-5, 2\times10^{-5} -> 2×10^-5)
+LATEX_TIMES_RE = re.compile(r"\\times(?![A-Za-z])")
+LATEX_TEN_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10\^\{([-+]?\d+)\}")
+TEN_UNICODE_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
 
-# Unit suffixes (longest first) for both SCI_RE and UNIT_SUFFIX_RE
-_UNIT_ALT = r"(?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
+# Unit suffixes (longest first; supports compound slash units like ng/mL, mg/kg)
+_SIMPLE_UNIT = r"(?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
+_UNIT_ALT = rf"(?:{_SIMPLE_UNIT}(?:/[munpfµ]?[A-Za-z]+)?)"
 
 # Matches standalone numeric literals including bare 10^b, a×10^b, aeb, leading-dot decimals (.05, -.12),
-# percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 24.9pp, 25X).
+# percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 100ng/mL, 24.9pp, 25X).
 # Lookahead `(?!(?:[A-Za-z0-9_]|\.\d))` prevents decimal truncation on unlisted units while allowing `10.` at sentence end.
 SCI_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
@@ -58,7 +59,9 @@ SCI_RE = re.compile(
     r"(?!(?:[A-Za-z0-9_]|\.\d))"
 )
 
-UNIT_SUFFIX_RE = re.compile(r"(%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])$")
+UNIT_SUFFIX_RE = re.compile(
+    r"((?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])(?:/[munpfµ]?[A-Za-z]+)?)$"
+)
 
 CITATION_BRACKET_RE = re.compile(r"\[\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*\](?!\()")
 LATEX_CITE_RE = re.compile(r"\\cite[a-z]*\{[^}]*\}")
@@ -73,14 +76,16 @@ FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
 INLINE_NON_BODY_PARA_RE = re.compile(
     r"^(?:"
     r"!\[|"
-    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\b|"
-    r"\*(?:Abbreviations|Note|Notes|Dimensions|†|‡)|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\s*[.:|—–]|"
+    r"\*(?:Abbreviations|Note|Notes)\s*[:.]|"
+    r"\*Dimensions\b[^\n]*Abbreviations:|"
+    r"\*[†‡]|"
     r"(?:Abbreviations|Note|Notes|Correspondence):|"
     r"\*\*Correspondence:|"
     r"[†‡]|"
     r"\*?e-mail:|"
-    r"[¹²³⁴⁵⁶⁷⁸⁹]\S|"
-    r"\*\*[^*\n]+\*\*[¹²³⁴⁵⁶⁷⁸⁹\*]"
+    r"[¹²³⁴⁵⁶⁷⁸⁹][A-Z]|"
+    r"\*\*[A-Z][a-z]+(?:\s+[A-Z]\.?|\s+[A-Za-z\-]+)+\*\*[¹²³⁴⁵⁶⁷⁸⁹]"
     r")",
     re.IGNORECASE,
 )
@@ -88,19 +93,31 @@ INLINE_NON_BODY_PARA_RE = re.compile(
 NON_BODY_HEADING_RE = re.compile(
     r"^(?:\d+(?:\.\d+)*\.?\s+)?"
     r"(?:"
-    r"(?:online\s+|star\s+|materials\s+and\s+|experimental\s+)?methods\b"
+    r"(?:online\s+|star\s*[★*]?\s*|materials\s+and\s+|experimental\s+)?methods\b"
     r"|(?:main\s+)?figure\s+legends?\b"
     r"|extended\s+data\b"
+    r"|supporting\s+information\b"
+    r"|supplementary\s+(?:information|materials?)\b"
     r"|references\b|bibliography\b"
     r"|acknowledg(?:e?ments?)?\b"
     r"|author\s+contributions?\b"
-    r"|competing\s+interests?\b"
-    r"|data\s+availability\b"
+    r"|competing\s+(?:financial\s+)?interests?\b"
+    r"|declaration\s+of\s+interests?\b"
+    r"|data\s+(?:and\s+code\s+)?availability\b"
     r"|code\s+availability\b"
+    r"|resource\s+availability\b"
     r"|reporting\s+summary\b"
     r"|funding\b"
-    r"|ethics\s+statement\b"
+    r"|ethics(?:\s+(?:statement|declarations?))?\b"
     r")",
+    re.IGNORECASE,
+)
+REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
+PANEL_XREF_RE = re.compile(
+    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs?\.?|Figures?|Tables?)\s+S?\d+[A-Za-z]\b"
+)
+DECADE_AGE_RE = re.compile(
+    r"\b(?:1[5-9]\d0|20[0-2]0)s\b|\b(?:the|their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
     re.IGNORECASE,
 )
 
@@ -130,54 +147,96 @@ def strip_urls_and_links(text: str) -> str:
     return BARE_URL_RE.sub(" ", t)
 
 
+def _clean_heading_text(raw: str) -> str:
+    return re.sub(r"[*_`]+", "", raw).strip()
+
+
+def strip_references_section(text: str) -> str:
+    """Mask embedded References / Bibliography sections (#/##/###) with empty lines to preserve 1-based line numbers."""
+    out: list[str] = []
+    skip_level: int | None = None
+    in_code = False
+    for ln in text.splitlines(keepends=True):
+        s = ln.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            out.append("\n" if (skip_level is not None and ln.endswith("\n")) else ("" if skip_level is not None else ln))
+            continue
+        if not in_code:
+            m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
+            if m:
+                lvl = len(m.group(1))
+                sec = _clean_heading_text(m.group(2))
+                if skip_level is not None and lvl <= skip_level:
+                    skip_level = None
+                if skip_level is None and REFERENCES_HEADING_RE.match(sec):
+                    skip_level = lvl
+        if skip_level is not None:
+            out.append("\n" if ln.endswith("\n") else "")
+        else:
+            out.append(ln)
+    return "".join(out)
+
+
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `CI [12–18]`, or `45 [32, 58]`."""
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `CI: [12, 18]`, or `45 [32, 58]`."""
     def repl(m: re.Match) -> str:
         grp = m.group(1)
-        if any(int(x) == 0 for x in re.findall(r"\d+", grp)):
+        nums = [int(x) for x in re.findall(r"\d+", grp)]
+        if any(x == 0 for x in nums):
             return m.group(0)
         before = text[max(0, m.start() - 30):m.start()]
-        if ("," in grp or "–" in grp or "-" in grp) and (
-            re.search(r"\b(?:CI|CIs|IQR|interval|range|in)\s*$", before, re.IGNORECASE)
-            or re.search(r"[\d%]\s+$", before)
-        ):
-            return m.group(0)
+        if ("," in grp or "–" in grp or "-" in grp):
+            if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+                return m.group(0)
+            if len(nums) == 2 and nums[0] < nums[1]:
+                m_prev = re.search(r"(-?\d+(?:\.\d+)?)%?\s+$", before)
+                if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
+                    return m.group(0)
         return ""
     return CITATION_BRACKET_RE.sub(repl, text)
 
 
 def _normalize_dashes_for_numbers(text: str) -> str:
-    """Convert Unicode minus to `-`, em-dashes to space, and en-dashes to space in ranges (`15%–20%`) or `-` when unary."""
+    """Convert Unicode minus to `-`, Greek `μ` to `µ`, em-dashes to space, and en/ASCII range dashes cleanly."""
     t = text.translate(MINUS_TRANS)
+    # En-dash inside scientific exponent (`1e–5`) -> `-`
+    t = re.sub(r"(?<=[eE])–(?=\d)", "-", t)
     # Range en-dash after digit, unit, or closing bracket/paren -> space
     t = re.sub(r"(?<=[\d%×xX\)\]])–", " ", t)
+    # ASCII hyphen range after `%` or `×` (`10%-20%`, `1.5×-3.0×`) -> space
+    t = re.sub(r"(?<=[%×])-(?=\d)", " ", t)
     # Unary en-dash immediately before a number (e.g. `(–0.05)`) -> minus
     t = re.sub(r"(?<![A-Za-z0-9_%×xX\)\]])–(?=\d|\.\d)", "-", t)
     return t.replace("–", " ")
 
 
 def preprocess_for_numbers(text: str) -> str:
-    """Strip YAML frontmatter, HTML comments, code fences (preserving line numbers), URLs, citations, and symbol-superscripts."""
+    """Strip YAML frontmatter, HTML comments, ## References, code fences, URLs, citations, panel IDs, and symbol-superscripts."""
     t = strip_yaml_and_comments(text)
+    t = strip_references_section(t)
     t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
     t = strip_urls_and_links(t)
     t = _strip_citations_preserving_intervals(t)
     t = LATEX_CITE_RE.sub("", t)
+    t = PANEL_XREF_RE.sub(" ", t)
+    t = DECADE_AGE_RE.sub(" ", t)
     t = LATEX_TIMES_RE.sub("×", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
+    # Normalize Unicode minus & Greek micro BEFORE LaTeX exponent matching so `10^{−5}` parses cleanly
+    t = _normalize_dashes_for_numbers(t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
-    t = _normalize_dashes_for_numbers(t)
-    # Split grid dimensions like `3x3`, `3.5x3.5`, `10×10` without splitting scientific notation `5.4×10^-3`
-    t = re.sub(r"(?<=\d)[×x](?=(?!10\^)\d)", " ", t)
+    # Split grid dimensions like `3x3`, `3.5x3.5`, `3X3`, `10×10` without splitting scientific notation `5.4×10^-3`
+    t = re.sub(r"(?<=\d)[×xX](?=(?!10\^)\d)", " ", t)
     return t
 
 
 def normalize_token(tok: str) -> str:
-    t = LATEX_TEN_EXP_RE.sub(r"10^\1", tok)
+    t = _normalize_dashes_for_numbers(tok).replace(",", "").strip()
+    t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
-    t = _normalize_dashes_for_numbers(t).replace(",", "").strip()
     if t.startswith("+"):
         t = t[1:]
     if t.startswith("."):
@@ -417,7 +476,7 @@ def extract_numbers_with_context(text: str) -> dict[str, list[str]]:
 
 
 def strip_methods_and_legends(text: str) -> str:
-    """Strip non-body sections (anchored H2/H3), Pandoc figure divs, and inline figure/table legends/footnotes."""
+    """Strip non-body sections (anchored H2/H3 + H1 References), Pandoc figure divs, and inline figure/table legends/footnotes."""
     clean = strip_yaml_and_comments(text)
     out = []
     skip_level: int | None = None
@@ -429,12 +488,14 @@ def strip_methods_and_legends(text: str) -> str:
         if s.startswith("```"):
             in_code = not in_code
             in_inline_non_body = False
+            out.append("")
             continue
         if in_code:
             continue
         if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
             in_fenced_div = True
             in_inline_non_body = False
+            out.append("")
             continue
         if in_fenced_div:
             if FENCED_DIV_CLOSE_RE.match(s):
@@ -443,15 +504,20 @@ def strip_methods_and_legends(text: str) -> str:
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
             in_inline_non_body = False
+            out.append("")
             lvl = len(m.group(1))
-            sec = m.group(2).strip()
+            sec = _clean_heading_text(m.group(2))
             if skip_level is not None and lvl > skip_level:
                 continue
-            if lvl >= 2 and NON_BODY_HEADING_RE.match(sec):
+            if (lvl >= 2 and NON_BODY_HEADING_RE.match(sec)) or (lvl == 1 and REFERENCES_HEADING_RE.match(sec)):
                 skip_level = lvl
                 continue
             if skip_level is not None and lvl <= skip_level:
                 skip_level = None
+            continue
+        if s.startswith("#"):
+            in_inline_non_body = False
+            out.append("")
             continue
         if skip_level is None:
             if not s or s.startswith("|") or s in ("---", "***", "___"):
@@ -462,8 +528,13 @@ def strip_methods_and_legends(text: str) -> str:
                 in_inline_non_body = False
                 out.append("")
                 continue
+            if LIST_ITEM_RE.match(ln) or s.startswith(">"):
+                in_inline_non_body = False
+                out.append(ln)
+                continue
             if INLINE_NON_BODY_PARA_RE.match(s):
                 in_inline_non_body = True
+                out.append("")
                 continue
             if in_inline_non_body:
                 continue
@@ -511,7 +582,7 @@ def iter_paragraphs(text: str) -> list[str]:
             continue
         if in_code:
             continue
-        if not s or s.startswith("#") or s.startswith("|") or s in ("---", "***", "___"):
+        if not s or s.startswith("#") or s.startswith("|") or s in ("---", "***", "___") or FENCED_DIV_OPEN_RE.match(s) or FENCED_DIV_CLOSE_RE.match(s):
             flush()
             continue
         if s.startswith(">"):
