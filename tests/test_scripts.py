@@ -955,6 +955,236 @@ class TestCheckIntegrity(unittest.TestCase):
             {"Supplementary Table 1", "Supplementary Table 2"},
         )
 
+    def test_v114_unified_acronyms_plurals_bold_expansions_and_long_forms(self):
+        # H1: value-bearing `(ACR = ...)` matches identically to plain `(ACR)` — real defs kept, non-defining rejected
+        vb_pos = [
+            ("95% confidence interval (CI: 0.1–0.5)", "CI"),
+            ("standard deviation (SD = 1.2)", "SD"),
+            ("hazard ratio (HR = 1.5)", "HR"),
+            ("interquartile range (IQR: 12–18)", "IQR"),
+            ("observed-to-expected (O/E = 0.42)", "O/E"),
+            ("regulatory T cells (Tregs; 12.4%)", "Tregs"),
+            ("central memory CD4+ T (TCM; 8.1%)", "TCM"),
+            ("chromosome conformation capture (Hi-C; 10 kb)", "Hi-C"),
+            ("differential expression (DE; 412 genes)", "DE"),
+            ("mass spectrometry (MS; 100 ppm)", "MS"),
+            ("principal component (PC; 45%)", "PC"),
+            ("likelihood ratio (LR = 0.85)", "LR"),
+            ("artificial intelligence (AI; 95%)", "AI"),
+            ("relative risk (RR = 1.4)", "RR"),
+        ]
+        for phrase, expected in vb_pos:
+            self.assertIn(expected, ci.extract_defined_acronyms(f"We observed {phrase} in mice.\n"), msg=phrase)
+
+        # H1: lifting value out of non-defining `(AUC = 0.91)` -> `(AUC)` or editing `(FDR < 0.05)` must NOT false-block
+        old_auc = "The model achieved strong accuracy on independent cohorts (AUC = 0.91).\nOverall AUC exceeded baseline.\n"
+        new_auc = "The model achieved strong accuracy on independent cohorts (AUC).\nOverall AUC exceeded baseline.\n"
+        self.assertEqual(ci.extract_defined_acronyms(old_auc), {})
+        self.assertEqual(ci.check_acronyms(old_auc, new_auc)["lost_definitions_still_used"], [])
+        old_fdr = "We filtered variants using a standard threshold (FDR < 0.05).\nAll hits passed FDR.\n"
+        new_fdr = "Variants passing the standard cutoff (FDR < 0.05) were retained.\nAll hits passed FDR.\n"
+        self.assertEqual(ci.extract_defined_acronyms(old_fdr), {})
+        self.assertEqual(ci.check_acronyms(old_fdr, new_fdr)["lost_definitions_still_used"], [])
+        # Ontology CURIEs and earlier closed parentheticals must NOT bleed into acronym definitions
+        self.assertEqual(
+            ci.extract_defined_acronyms("Hits in Hepatocyte (UBERON:0002107) and B0 (28 EUR, 38 AFR), 1-Mb caps (EUR 26/79).\n"),
+            {},
+        )
+
+        # M1: singular-defined acronym used only in plural (`SNP` -> `SNPs`) caught in both lost & used_before_defined
+        old_snp = "We mapped each single-nucleotide polymorphism (SNP) across chromosomes.\nSignificant SNPs clustered.\n"
+        new_snp = "We mapped each single-nucleotide polymorphism across chromosomes.\nSignificant SNPs clustered.\n"
+        self.assertEqual(ci.check_acronyms(old_snp, new_snp)["lost_definitions_still_used"], ["SNP"])
+        ubd_snp = "These SNPs enriched in enhancers.\nLater we define single-nucleotide polymorphism (SNP) formally.\n"
+        self.assertEqual(ci.check_acronyms(ubd_snp, ubd_snp)["used_before_defined"],
+                         [{"acronym": "SNP", "first_used_line": 1, "defined_line": 2}])
+
+        # M2: bold, italic, and quoted expansions recognized cleanly
+        for s, exp in [
+            ("We controlled the **false discovery rate** (FDR) at 5%.\n", "FDR"),
+            ("We measured *area under the curve* (AUC) across cohorts.\n", "AUC"),
+            ('We controlled the "false discovery rate" (FDR) at 5%.\n', "FDR"),
+            ("We controlled the “false discovery rate” (FDR) at 5%.\n", "FDR"),
+        ]:
+            self.assertIn(exp, ci.extract_defined_acronyms(s), msg=s)
+
+        # L2: complex hyphenated, slash-tandem, internal-digit, camelCase, numbered, and 11-word acronyms
+        l2_cases = [
+            ("reverse transcription quantitative polymerase chain reaction (RT-qPCR)", "RT-qPCR"),
+            ("DNase I hypersensitive sites sequencing (DNase-seq)", "DNase-seq"),
+            ("micrococcal nuclease sequencing (MNase-seq)", "MNase-seq"),
+            ("severe acute respiratory syndrome coronavirus 2 (SARS-CoV-2)", "SARS-CoV-2"),
+            ("tandem mass spectrometry (MS/MS)", "MS/MS"),
+            ("liquid chromatography-tandem mass spectrometry (LC-MS/MS)", "LC-MS/MS"),
+            ("type 2 diabetes mellitus (T2DM)", "T2DM"),
+            ("microRNA (miRNA)", "miRNA"),
+            ("interleukin-6 (IL-6)", "IL-6"),
+            ("single-nucleus assay for transposase-accessible chromatin with high-throughput sequencing (snATAC-seq)", "snATAC-seq"),
+        ]
+        for phrase, expected in l2_cases:
+            self.assertIn(expected, ci.extract_defined_acronyms(f"We profiled {phrase} in blood.\n"), msg=phrase)
+
+    def test_v114_xref_grammar_ranges_units_markup_parity_refs_and_hygiene(self):
+        def toks(s: str) -> list:
+            return [t for t, occs in an.extract_numbers_with_context(s).items() for _ in occs]
+
+        # H2: plural xrefs do NOT chain `, <num>` after `and`; comma-unit measurements stay intact in both scripts
+        self.assertEqual(toks("As summarized in Tables 1–2, 10g was administered."), ["1", "2", "10g"])
+        self.assertEqual(toks("As shown in Figs. 1 and 2, 24h post-treatment survival fell."), ["1", "2", "24h"])
+        for unit_s, exp_tok in [
+            ("Tables 1–2, 5M was observed.", "5M"),
+            ("Tables 1–2, 100k total reads.", "100k"),
+            ("Tables 1–2, 5s elapsed.", "5s"),
+            ("Tables 1–2, 10K temperature.", "10K"),
+            ("Tables 1–2, 10B parameters.", "10B"),
+            ("Tables 1–2, 50V applied.", "50V"),
+            ("Tables 1–2, 10x enrichment.", "10x"),
+            ("Tables 1–2, 10X coverage.", "10x"),
+            ("Figs. 1a–c, 10g was added.", "10g"),
+        ]:
+            self.assertIn(exp_tok, toks(unit_s), msg=unit_s)
+
+        self.assertEqual(
+            ci.extract_xref_bases("We inspected Figs. 1 and 2, 3 of which showed strong enrichment."),
+            {"Fig. 1", "Fig. 2"},
+        )
+        self.assertEqual(
+            ci.extract_xref_bases("As shown in Figs. 1 and 2 of our study, scores rose."),
+            {"Fig. 1", "Fig. 2"},
+        )
+        for s, exp in [
+            ("Tables 1–2, 10 folds differed.", {"Table 1", "Table 2"}),
+            ("Figs. 1–2, 10 mg/mL was used.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1–2, 50 ng DNA was loaded.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1–2, 37 °C incubation held.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1–2, 4 out of 5 passed.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1–2, 5-year survival rose.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1–2, 12 pathways enriched.", {"Fig. 1", "Fig. 2"}),
+            ("Tables 1–2, 10g was administered.", {"Table 1", "Table 2"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+
+        # M3: subpanel lists & cross-figure subpanel ranges in both scripts
+        self.assertEqual(toks("See Fig. 1a and 1g for details."), [])
+        self.assertEqual(toks("See Fig. 1a, 1g for details."), [])
+        self.assertEqual(toks("See Fig. 1g and 2h for details."), [])
+        self.assertEqual(toks("See Fig. 1–2g for details."), ["1"])
+        self.assertEqual(toks("See Figs. 1a and b, and 2g."), [])
+        self.assertEqual(toks("See Figs. 1a, b, and c and 2g."), [])
+        self.assertEqual(ci.extract_xref_bases("See Figs. 1a and b, and 2g."), {"Fig. 1", "Fig. 2"})
+        self.assertEqual(ci.extract_xref_bases("See Figs. 1a–c–2a–d."), {"Fig. 1", "Fig. 2"})
+        self.assertEqual(
+            ci.extract_xref_bases("See Supplementary Figs. S1a–c–S3a–d."),
+            {"Supplementary Fig. 1", "Supplementary Fig. 2", "Supplementary Fig. 3"},
+        )
+
+        # H3: non-ASCII unit, prime, and inline-formatted ranges do NOT flip signs
+        for s, exp in [
+            ("Resolution spanned 10 Å–20 Å.", ["10", "20"]),
+            ("Resolution spanned 10 Å-20 Å.", ["10", "20"]),
+            ("Angles spanned 10°–20° and 10°-20°.", ["10", "20", "10", "20"]),
+            ("Resistance was 10 Ω–20 Ω.", ["10", "20"]),
+            ("Orientation 5′–3′, 5'-3', and 5'–3'.", ["5", "3", "5", "3", "5", "3"]),
+            ("Effect (5%)-10% held.", ["5%", "10%"]),
+            ("Range **10**–20, *10*–20, and `10`–20.", ["10", "20", "10", "20", "10", "20"]),
+            ("Thresholds $10^{-5}$–10^{-3} matched.", ["1e-5", "1e-3"]),
+            ("Negative **–0.05** and $–0.05$ stayed negative.", ["-0.05", "-0.05"]),
+        ]:
+            self.assertEqual(sorted(toks(s)), sorted(exp), msg=s)
+
+        # M4: unspaced kDa, Da, mol, hr, hrs extracted cleanly
+        self.assertEqual(
+            toks("Mass was 50kDa (50Da), 10mol over 24hr (48hrs)."),
+            ["50kDa", "50Da", "10mol", "24hr", "48hrs"],
+        )
+
+        # H4: currency + inline math & star-alleles / unspaced multiplication do NOT false-block
+        ok_h4 = (
+            "## Results\n\n"
+            "Sequencing cost was $500 per sample ($P < 0.01$) and $1,200.50 total ($n = 20$).\n\n"
+            "Carriers of HLA-B*27, HLA-A*02:01, and CYP2D6*4 ran in O(n*log n) with N*k memory and 2*pq* heterozygosity.\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(ok_h4), [])
+
+        # M5 + L5b: blockquote single-pass parity, tilde fences, and 4-char HRs
+        doc_m5 = (
+            "## Results\n\n"
+            "Normal body sentence here.\n\n"
+            "> # Quoted heading inside callout\n"
+            "> More quoted text in the same callout.\n\n"
+            "> ---\n"
+            "> Quoted text after rule.\n\n"
+            "~~~python\n"
+            "x = 1 + 2 # ignored fence prose (abc)\n"
+            "~~~\n\n"
+            "----\n"
+        )
+        d_ci = ci.compute_density(doc_m5)
+        d_an = an.prose_metrics(doc_m5, body_only=True)
+        self.assertEqual(d_an["words"], d_ci["body_words"])
+        self.assertEqual(d_an["sentences"], d_ci["body_sentences"])
+        self.assertEqual(d_an["parentheticals"], d_ci["total_parens"])
+        self.assertEqual(d_ci["body_words"], 19)
+        self.assertEqual(len(ci.check_hygiene(doc_m5, doc_m5)["ai_tell_hits"]), 1)
+
+        # M6: HTML <p> / </p> tags are NOT P-values
+        self.assertEqual(ci.PVAL_RE.findall("<p>HTML tag</p>"), [])
+
+        # M7: --refs parser skips years >500 and handles [1]., 1\., 1)
+        refs_txt = "1. Smith, J. et al.\n2024. A great paper.\n[2]. Jones, A.\n3\\. Lee, B.\n4) Kim, C.\n"
+        c_refs = ci.check_citations("See [1–4].", "See [1–4].", refs_txt)
+        self.assertEqual(c_refs["refs_total"], 4)
+        self.assertEqual(c_refs["uncited_refs"], [])
+        self.assertEqual(c_refs["unresolved_cites"], [])
+
+        # L1: lowercase `(ref. 4)` / `(refs. 4–6)` not split in either script
+        s_ref = "See Table S1 (ref. 4) and Data (refs. 5–6). Next."
+        self.assertEqual(ci.split_sentences(s_ref), ["See Table S1 (ref. 4) and Data (refs. 5–6).", "Next."])
+        self.assertEqual(an.split_sentences(s_ref), ci.split_sentences(s_ref))
+
+        # L3: cross-inflection UK/US mixes caught
+        for s in [
+            "Primary tumour tissue and metastatic tumors were profiled.\n",
+            "The data were modelled before modeling covariates.\n",
+            "We analyse cohorts that were analyzed earlier.\n",
+        ]:
+            self.assertEqual(len(ci.check_hygiene(s, s)["mixed_uk_us_spelling"]), 1, msg=s)
+
+        # L4: no quadratic backtracking on pathological unclosed `[`
+        import time
+        patho = "[1, " * 12000 + "2]"
+        t0 = time.monotonic()
+        ci.parse_citations(patho)
+        an.extract_numbers_with_context(patho)
+        self.assertLess(time.monotonic() - t0, 1.0)
+
+        # L5a/c/d/e: numbered/subpanel supp fig headings, `[ 1 ]` parity, CRLF ref-link defs, `--preflight` ignores `--old`
+        self.assertEqual(
+            ci.find_missing_supp_targets(
+                ci.extract_xref_bases("See Supplementary Figs. 1 and 2."),
+                "## 1. Supplementary Figure 1a\nCaption.\n",
+            ),
+            ["Supplementary Fig. 2"],
+        )
+        self.assertEqual(ci.parse_citations("Value [ 1 ] held."), [])
+        self.assertEqual(toks("Value [ 1 ] held."), ["1"])
+        self.assertEqual(ci.parse_citations("See [tool][1].\r\n\r\n[1]: https://example.org/tool\r\n"), [])
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f_old = td / "old.md"
+            f_new = td / "new.md"
+            f_old.write_text("## Results\n\nSee [1][2] and Fig. 1.\n")
+            f_new.write_text("## Results\n\nSee [1].\n")
+            r = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--preflight", "--json", "--old", str(f_old), "--new", str(f_new)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0)
+            rep = json.loads(r.stdout)
+            self.assertEqual(rep["blockers"], [])
+            self.assertNotEqual(rep["verdict"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

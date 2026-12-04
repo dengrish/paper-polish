@@ -28,26 +28,31 @@ import subprocess
 import sys
 from pathlib import Path
 
-CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+CODE_FENCE_RE = re.compile(
+    r"```.*?```|^[ \t]*~~~[^\n]*\r?\n.*?(?:^[ \t]*~~~[ \t]*\r?$|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
-MD_LINK_RE = re.compile(r"\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))*\)")
-MD_LINK_TEXT_RE = re.compile(r"\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
-MD_REF_LINK_RE = re.compile(r"\[[^\]]*[^\d\s,\-–\]][^\]]*\]\[\s*(\d+)\s*\]")
+MD_LINK_RE = re.compile(r"\[[^\[\]\n]+\]\((?:[^()\n]|\([^()\n]*\))*\)")
+MD_LINK_TEXT_RE = re.compile(r"\[([^\[\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+MD_REF_LINK_RE = re.compile(r"\[[^\[\]\n]*[^\d\s,\-–\[\]\n][^\[\]\n]*\]\[\s*(\d+)\s*\]")
 MD_REF_DEF_RE = re.compile(
-    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$"
+    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$"
 )
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HR_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
 
 # Numeric citation groups like [1], [1,2], [3–5], [1, 3-5, 12] (not followed by '(' for md links)
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
 # Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, uppercase/subpanel lists, Oxford commas)
-# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold` while supporting `1A`, `1a–c`, `1a,b`, `1a, b`, `S1a–c`.
-# `_XCONT_OK` stops plural `,`/`and` continuations from swallowing unrelated countable-noun clauses (`and 20 cohorts`, `and 20 independent cohorts`, `and 20x coverage`).
-_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|,\s*[A-Za-z](?![A-Za-z]))"
-_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-fold\b)|(?![0-9A-Za-z%×]|\.\d|-fold\b))"
+# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/hyphenated modifiers while supporting `1A`, `1a–c`, `1a, b`, `1a and b`, `S1a–c`.
+# `_XCONT_OK` stops plural `,`/`and` continuations from swallowing unrelated countable-noun/unit clauses (`and 20 cohorts`, `10 folds`, `10 mg/mL`, `37 °C`, `3 of which`).
+_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
+_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z]))"
+_XITEM = rf"{_XID}(?:\s*[–\-]\s*{_XID})?"
 _XCONT_ADJ = (
     r"independent|additional|extra|total|distinct|unique|paired|matched|pooled|held-out|unseen|"
     r"external|primary|human|adult|healthy|cancer|tumor|tumour|clinical|control|biological|"
@@ -60,10 +65,21 @@ _XCONT_BLOCK_NOUNS = (
     r"tumours?|tumors?|assays?|controls?|individuals?|subjects?|replicates?|experiments?|cases?|"
     r"trials?|features?|markers?|snps?|snvs?|indels?|reads?|hits?|tests?|mutations?|clusters?|"
     r"groups?|classes?|types?|points?|years?|months?|days?|hours?|minutes?|seconds?|events?|"
-    r"elements?|regions?|proteins?|species|strains?|isolates?|phyla|clades?|fold|bp|kb|Mb|Gb|pp|"
-    r"coverage|depth|enrichment|increase|decrease|reduction|gain|loss|speedup|faster|higher|lower"
+    r"elements?|regions?|proteins?|species|strains?|isolates?|phyla|clades?|folds?|bp|kb|Mb|Gb|pp|"
+    r"pathways?|methods?|algorithms?|tools?|metrics?|scores?|measures?|variables?|parameters?|"
+    r"factors?|targets?|receptors?|ligands?|enzymes?|complexes?|domains?|motifs?|exons?|introns?|"
+    r"promoters?|enhancers?|isoforms?|transcripts?|alleles?|haplotypes?|genotypes?|phenotypes?|"
+    r"traits?|diseases?|disorders?|cancers?|organs?|animals?|mice|rats|primates|humans|"
+    r"participants?|volunteers?|centers?|centres?|hospitals?|clinics?|batches?|plates?|wells?|"
+    r"lanes?|bins?|windows?|intervals?|steps?|epochs?|iterations?|runs?|seeds?|splits?|"
+    r"permutations?|bootstraps?|simulations?|coverage|depth|enrichment|increase|decrease|"
+    r"reduction|gain|loss|speedup|faster|higher|lower|"
+    r"mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|mol|mmol|µmol|umol|"
+    r"nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|wks?|yrs?|"
+    r"of\s+which|out\s+of"
 )
-_XCONT_OK = rf"(?!\s+(?:(?:{_XCONT_ADJ})\s+){{0,2}}(?:{_XCONT_BLOCK_NOUNS})\b)"
+_XCONT_OK = rf"(?!\s+(?:(?:{_XCONT_ADJ})\s+){{0,2}}(?:{_XCONT_BLOCK_NOUNS})\b|\s*(?:°[CF]?|Å|Ω))"
+_XCOMMA_UNIT_GUARD = r"(?!(?<=\d[gLmshKVkMBxX])\s+(?:was|were|is|are|has|had|post|pre|after|before|later|ago|elapsed|total|applied|administered|added|injected|treated|temperature|weights?)\b)"
 XREF_PLURAL_RE = re.compile(
     r"\b("
     r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
@@ -71,7 +87,7 @@ XREF_PLURAL_RE = re.compile(
     r"|Supp\.?\s*(?:Figs\.?|Figures|Tables|Notes)"
     r"|Figs\.?|Figures|Tables"
     r")\s*"
-    rf"({_XID}(?:\s*[–\-]\s*{_XID})?(?:\s*(?:,\s*and\b|,|\band\b)\s*{_XID}(?:\s*[–\-]\s*{_XID})?{_XCONT_OK})*)"
+    rf"({_XITEM}(?:\s*,\s*{_XITEM}{_XCOMMA_UNIT_GUARD}{_XCONT_OK})*(?:\s*(?:,\s*and\b|\band\b)\s*{_XITEM}{_XCONT_OK})?)"
 )
 XREF_SINGULAR_RE = re.compile(
     r"\b("
@@ -80,29 +96,31 @@ XREF_SINGULAR_RE = re.compile(
     r"|Supp\.?\s*(?:Fig\.?|Figure|Table|Note)"
     r"|Fig\.?|Figure|Table"
     r")\s*"
-    rf"({_XID}(?:\s*[–\-]\s*{_XID})?)"
+    rf"({_XITEM})"
 )
 
 # Acronym definitions inside () or []:
 # Matches (AUC), (AUCs; +0.138), (FDR: 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs),
 # (qPCR 90.1), (SuRE), (RNA-seq), (ChIP-seq), (Hi-C), (LoF), (GoF), (CpG), (IgG), (Treg),
-# (CRISPRi), (CRISPRa), (RNAi), (t-SNE), (GTEx), (PCoA)
+# (CRISPRi), (CRISPRa), (RNAi), (t-SNE), (GTEx), (PCoA), (RT-qPCR), (DNase-seq), (MNase-seq),
+# (SARS-CoV-2), (MS/MS), (LC-MS/MS), (T2DM), (miRNA), (IL-6)
 MIXED_ACR_DEF_RE = re.compile(
     r"[\(\[]"
     r"("
-    r"[a-z]{1,4}-?[A-Z][A-Za-z0-9\-]{1,10}s?"
+    r"(?:[A-Z]{2,5}-)?[A-Z]{1,4}/[A-Z]{1,4}"
+    r"|[a-z]{1,4}-?[A-Z][A-Za-z0-9\-]{1,10}s?"
     r"|[A-Z][a-z]{1,2}-?[A-Z][A-Za-z0-9\-]{0,8}s?"
-    r"|[A-Z]{2,5}[a-z]{1,2}(?:[A-Z][A-Za-z0-9\-]{0,5})?"
+    r"|[A-Z]{2,5}[a-z]{1,3}(?:-(?:[a-z]{2,5}|[A-Z0-9]{1,5})|[A-Z][A-Za-z0-9\-]{0,5})?"
     r"|T(?:regs?|h\d+)"
-    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s|i|a)?"
-    r"|[A-Z]/[A-Z]"
+    r"|[A-Z]{1,4}\d+[A-Z][A-Za-z0-9\-]{0,5}"
+    r"|[A-Z]{2,8}(?:-(?:[a-z]{1,2}[A-Z][A-Za-z0-9]{0,5}|[A-Z][A-Za-z0-9]{0,5}|[A-Z0-9]{1,5}|[a-z]{2,5})){0,2}(?:ases|s|i|a)?"
     r"|[A-Z]{2,5}\d+"
     r")"
-    r"(?=[\)\];,:]|\s+(?:[≤≥=<>~±\d\*]|versus\b|vs\b))"
+    r"(?=[\)\];,]|:(?!\d)|\s+(?:[≤≥=<>~±\d\*]|versus\b|vs\b))"
 )
 
 PVAL_RE = re.compile(
-    r"(?:\*[Pp]\*|\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*(?:[=>≤≥]|<(?![A-Za-z/]))"
+    r"(?:\*[Pp]\*|(?<![</])\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*(?:[=>≤≥]|<(?![A-Za-z/]))"
 )
 
 NON_BODY_HEADING_RE = re.compile(
@@ -129,74 +147,41 @@ NON_BODY_HEADING_RE = re.compile(
 )
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
 
-# UK vs US spelling pairs (checked case-insensitively on plain prose outside backticks)
-UK_US_PAIRS = [
-    ("defence", "defense"),
-    ("defences", "defenses"),
-    ("analyse", "analyze"),
-    ("analysed", "analyzed"),
-    ("analysing", "analyzing"),
-    ("catalogue", "catalog"),
-    ("catalogues", "catalogs"),
-    ("favour", "favor"),
-    ("favoured", "favored"),
-    ("favouring", "favoring"),
-    ("behaviour", "behavior"),
-    ("behaviours", "behaviors"),
-    ("modelling", "modeling"),
-    ("modelled", "modeled"),
-    ("labelled", "labeled"),
-    ("unlabelled", "unlabeled"),
-    ("labelling", "labeling"),
-    ("centre", "center"),
-    ("centred", "centered"),
-    ("centring", "centering"),
-    ("colour", "color"),
-    ("colours", "colors"),
-    ("tumour", "tumor"),
-    ("tumours", "tumors"),
-    ("visualise", "visualize"),
-    ("visualised", "visualized"),
-    ("summarise", "summarize"),
-    ("summarised", "summarized"),
-    ("characterise", "characterize"),
-    ("characterised", "characterized"),
-    ("organise", "organize"),
-    ("organised", "organized"),
-    ("optimise", "optimize"),
-    ("optimised", "optimized"),
-    ("prioritise", "prioritize"),
-    ("normalised", "normalized"),
-    ("normalisation", "normalization"),
-    ("generalise", "generalize"),
-    ("generalisation", "generalization"),
-    ("specialised", "specialized"),
-    ("homologue", "homolog"),
-    ("homologues", "homologs"),
-    ("orthologue", "ortholog"),
-    ("orthologues", "orthologs"),
-    ("neighbour", "neighbor"),
-    ("neighbours", "neighbors"),
-    ("neighbouring", "neighboring"),
-    ("artefact", "artifact"),
-    ("artefacts", "artifacts"),
-    ("titre", "titer"),
-    ("titres", "titers"),
-    ("fibre", "fiber"),
-    ("fibres", "fibers"),
-    ("localise", "localize"),
-    ("localised", "localized"),
-    ("recognise", "recognize"),
-    ("recognised", "recognized"),
-    ("minimise", "minimize"),
-    ("minimised", "minimized"),
-    ("maximise", "maximize"),
-    ("maximised", "maximized"),
-    ("stabilise", "stabilize"),
-    ("stabilised", "stabilized"),
-    ("standardise", "standardize"),
-    ("standardised", "standardized"),
+# UK vs US spelling families (grouped by stem so cross-inflection mixes like `tumour` + `tumors` are caught)
+UK_US_FAMILIES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (("defence", "defences"), ("defense", "defenses")),
+    (("analyse", "analysed", "analysing"), ("analyze", "analyzed", "analyzing")),
+    (("catalogue", "catalogues"), ("catalog", "catalogs")),
+    (("favour", "favoured", "favouring"), ("favor", "favored", "favoring")),
+    (("behaviour", "behaviours"), ("behavior", "behaviors")),
+    (("modelling", "modelled"), ("modeling", "modeled")),
+    (("labelled", "unlabelled", "labelling"), ("labeled", "unlabeled", "labeling")),
+    (("centre", "centred", "centring"), ("center", "centered", "centering")),
+    (("colour", "colours"), ("color", "colors")),
+    (("tumour", "tumours"), ("tumor", "tumors")),
+    (("visualise", "visualised"), ("visualize", "visualized")),
+    (("summarise", "summarised"), ("summarize", "summarized")),
+    (("characterise", "characterised"), ("characterize", "characterized")),
+    (("organise", "organised"), ("organize", "organized")),
+    (("optimise", "optimised"), ("optimize", "optimized")),
+    (("prioritise", "prioritised"), ("prioritize", "prioritized")),
+    (("normalise", "normalised", "normalisation"), ("normalize", "normalized", "normalization")),
+    (("generalise", "generalised", "generalisation"), ("generalize", "generalized", "generalization")),
+    (("specialise", "specialised"), ("specialize", "specialized")),
+    (("homologue", "homologues"), ("homolog", "homologs")),
+    (("orthologue", "orthologues"), ("ortholog", "orthologs")),
+    (("neighbour", "neighbours", "neighbouring"), ("neighbor", "neighbors", "neighboring")),
+    (("artefact", "artefacts"), ("artifact", "artifacts")),
+    (("titre", "titres"), ("titer", "titers")),
+    (("fibre", "fibres"), ("fiber", "fibers")),
+    (("localise", "localised"), ("localize", "localized")),
+    (("recognise", "recognised"), ("recognize", "recognized")),
+    (("minimise", "minimised"), ("minimize", "minimized")),
+    (("maximise", "maximised"), ("maximize", "maximized")),
+    (("stabilise", "stabilised"), ("stabilize", "stabilized")),
+    (("standardise", "standardised"), ("standardize", "standardized")),
 ]
+UK_US_PAIRS = [(u, s) for uks, uss in UK_US_FAMILIES for u, s in zip(uks, uss)]
 
 # High-signal AI tells worth flagging for inspection
 AI_TELL_PATTERNS = [
@@ -241,18 +226,31 @@ def _clean_heading_text(raw: str) -> str:
     return re.sub(r"[*_`]+", "", raw).strip()
 
 
+def _fence_toggle(s: str, fence_char: str | None) -> tuple[bool, str | None]:
+    """Track CommonMark ``` and ~~~ code fences; returns (is_fence_line, new_fence_char)."""
+    if fence_char is None:
+        if s.startswith("```"):
+            return (True, None if s.count("```") >= 2 else "```")
+        if s.startswith("~~~"):
+            return (True, None if s.count("~~~") >= 2 else "~~~")
+        return (False, None)
+    if s.startswith(fence_char):
+        return (True, None)
+    return (False, fence_char)
+
+
 def strip_references_section(text: str) -> str:
     """Mask embedded References / Bibliography sections (#/##/###) with empty lines to preserve 1-based line numbers."""
     out: list[str] = []
     skip_level: int | None = None
-    in_code = False
+    fence_char: str | None = None
     for ln in text.splitlines(keepends=True):
         s = ln.strip()
-        if s.startswith("```"):
-            in_code = not in_code
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence:
             out.append("\n" if (skip_level is not None and ln.endswith("\n")) else ("" if skip_level is not None else ln))
             continue
-        if not in_code:
+        if fence_char is None:
             m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
             if m:
                 lvl = len(m.group(1))
@@ -302,7 +300,7 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
     buf: list[str] = []
     start_line = 0
     skip_level: int | None = None
-    in_code = False
+    fence_char: str | None = None
     in_fenced_div = False
     in_blockquote = False
 
@@ -318,11 +316,11 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
 
     for idx, ln in enumerate(clean.splitlines(), 1):
         s = ln.strip()
-        if s.startswith("```"):
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence:
             flush()
-            in_code = not in_code
             continue
-        if in_code:
+        if fence_char is not None:
             continue
         if body_only:
             if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
@@ -352,7 +350,7 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
             continue
         if body_only and skip_level is not None:
             continue
-        if not s or s.startswith("|") or s in ("---", "***", "___"):
+        if not s or s.startswith("|") or _HR_RE.match(s):
             flush()
             continue
         if body_only and s.startswith("!["):
@@ -388,7 +386,7 @@ def body_lines_with_numbers(text: str) -> list[tuple[int, str]]:
 def split_sentences(line: str) -> list[str]:
     clean = CITE_GROUP_RE.sub("", line)
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
         clean,
     )
@@ -495,7 +493,7 @@ def parse_citations(text: str) -> list[int]:
         grp = m.group(1)
         # Reject closed numeric intervals like [0, 1], year ranges like [2020–2024], CI/IQR intervals,
         # straddling statistical point-estimate intervals (`Median 45 [32, 58]`), or padded brackets.
-        if not grp or grp[0].isspace():
+        if not grp or grp[0].isspace() or grp[-1].isspace():
             continue
         nums = [int(x) for x in re.findall(r"\d+", grp)]
         if any(x == 0 or x > 500 for x in nums):
@@ -516,7 +514,7 @@ def parse_citations(text: str) -> list[int]:
                     ):
                         continue
         for part in re.split(r"\s*,\s*", grp.strip()):
-            rng = re.split(r"\s*[–\-]\s*", part)
+            rng = re.split(r"\s*[–\-]\s*(?=S?\d)", part)
             if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
                 a, b = int(rng[0]), int(rng[1])
                 if 0 < a <= b <= 500 and (b - a) <= 50:
@@ -563,10 +561,13 @@ def check_citations(old_text: str, new_text: str, refs_text: str | None) -> dict
     old_unresolved = []
     new_unresolved = []
     if refs_text:
-        for ln in refs_text.splitlines():
-            m = re.match(r"^\s*(?:[-*]\s+)?(?:\*{0,2})(?:\[(\d+)\]|(\d+)\.)(?:\*{0,2})\s+\S", ln)
+        refs_clean = CODE_FENCE_RE.sub("", strip_yaml_frontmatter(refs_text))
+        for ln in refs_clean.splitlines():
+            m = re.match(r"^\s*(?:[-*]\s+)?(?:\*{0,2})(?:\[(\d+)\]\.?|(\d+)(?:\\\.|[.)]))(?:\*{0,2})\s+\S", ln)
             if m:
-                ref_ids.add(int(m.group(1) or m.group(2)))
+                rid = int(m.group(1) or m.group(2))
+                if 1 <= rid <= 500:
+                    ref_ids.add(rid)
         if ref_ids:
             uncited_refs = sorted(ref_ids - new_seen)
             old_unresolved = sorted(old_seen - ref_ids)
@@ -621,7 +622,7 @@ def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
         part = part.strip()
         if not part:
             continue
-        rng = re.split(r"\s*[–\-]\s*", part)
+        rng = re.split(r"\s*[–\-]\s*(?=S?\d)", part)
         if len(rng) == 2:
             a_m = re.match(r"^(S?)(\d+)", rng[0])
             b_m = re.match(r"^(S?)(\d+)", rng[1])
@@ -661,7 +662,7 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
 
 
 SUPP_FIG_HEADING_RE = re.compile(
-    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|(?:Fig\.?|Figure)\s*S\d+)\b",
+    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?(?:\d+(?:\.\d+)*\.?\s+)?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+[A-Za-z]?|(?:Fig\.?|Figure)\s*S\d+[A-Za-z]?)\b",
     re.IGNORECASE,
 )
 
@@ -815,140 +816,125 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
         if len(acr) < 2:
             continue
         # Ensure an expansion phrase in the current sentence/paragraph precedes '(' or '['
-        # (allow single `\n` line wraps in 80-col Markdown; split only on sentence end or blank line)
-        prefix = re.split(r"[.!?]|\n[ \t]*\n", clean[max(0, m.start() - 90):m.start()])[-1]
-        if not re.search(r"[A-Za-z]+(?:[\s\-]+\d+)?\s*$", prefix):
+        # (allow single `\n` line wraps in 80-col Markdown and trailing bold/italic/quote markers)
+        prefix = re.split(r"[.!?;\)\]]|\n[ \t]*\n", clean[max(0, m.start() - 130):m.start()])[-1]
+        if not re.search(r"[A-Za-z]+(?:[\s\-]+\d+)?[*_\"'”’]*\s*$", prefix):
             continue
-        # Require an ordered character match against the preceding expansion phrase so
-        # non-defining parentheticals like "the aligner (BLAST)" or "(RMSD <= 0.5)" are not
-        # misread as acronym definitions, while supporting initialisms, stopword-containing
-        # acronyms (`LOD`, `TCGA`, `IBD`, `ISH`, `ANOVA`), syllabic acronyms (`snATAC`, `SuRE`,
-        # `BRCA`, `GTEx`, `PCoA`), and hyphenated forms (`RNA-seq`, `CRISPR-Cas9`, `t-SNE`).
-        closer = clean[m.end():m.end() + 1]
+        # Unified matcher for both plain `(ACR)` and value-bearing `(ACR = ...)`, `(ACR; ...)`, `(ACR: ...)`:
+        # rejects non-defining parentheticals (`by the sequence aligner (BLAST)`, `public consortium data (ENCODE)`,
+        # `on an unseen cohort (AUC = 0.85)`, `standard threshold (FDR < 0.05)`, `deep learning methods (LLM)`,
+        # `standard statistical tests (TSS)`) while supporting initialisms (incl. internal stopwords `LOD`/`IBD`/`GOF`/`ANOVA`,
+        # `The ... (TCGA)`, Latin `in situ/vitro (ISH/IVF)`), reversed immune labels (`Treg`/`TCM`/`TEM`),
+        # literal-prefix phrases (`the WASP2 pipeline (WASP2)`), slash-tandem (`MS/MS`, `LC-MS/MS`, `O/E`),
+        # numbered compounds (`IL-6`), camelCase (`microRNA (miRNA)`), and syllabic/hyphenated forms (`Hi-C`, `SuRE`, `GTEx`, `PCoA`, `t-SNE`, `snATAC-seq`).
         if len(acr) >= 4:
             base = re.sub(r"(?:ases|s)$", "", acr)
         elif len(acr) == 3 and acr.endswith("s") and acr[-2].isupper():
             base = acr[:-1]
         else:
             base = acr
-        letters = [ch.lower() for ch in base if ch.isalpha()]
-        prev_words = [w.lower() for w in re.findall(r"[A-Za-z]+", prefix)][-8:]
+        base_for_letters = re.sub(r"([A-Z]{2,4})/\1$", r"\1", base)
+        letters = [ch.lower() for ch in base_for_letters if ch.isalpha()]
+        prev_words: list[str] = []
+        for tok in re.findall(r"[A-Za-z]+", prefix):
+            for part in re.split(r"(?<=[a-z])(?=[A-Z])", tok):
+                if part:
+                    prev_words.append(part.lower())
+        prev_words = prev_words[-14:]
         if not letters or not prev_words:
             continue
-        if closer not in (")", "]"):
-            # Value-bearing parentheticals: stricter anchor on last 2 words + full ordered match
-            if not any(letters[-1] in w for w in prev_words[-2:]):
-                continue
-            matched = False
+
+        content_words = [w for w in prev_words if w not in _ACR_STOPWORDS]
+        if not content_words:
+            continue
+        local_content = content_words[-6:]
+        span_limit = max(len(letters) + 4, 8)
+
+        # 1. Exact/stem token already present in local preceding content words (`WASP2 ... (WASP2)`, `CRISPR-... (CRISPR-Cas9)`, `DNase ... (DNase-seq)`)
+        acr_parts = [p.lower() for p in re.split(r"[-/]", base) if len(p) >= 2]
+        literal_hit = base.lower() in local_content or any(
+            len(p) >= 4 and any(w.startswith(p) for w in local_content) for p in acr_parts
+        )
+        if not literal_hit:
+            # 2. Ordered word-initial initialism across `prev_words` (allowing internal stopwords, leading `the` for len>=4, Latin `in X`)
+            ordered_init_ok = False
             for start_wi, sw in enumerate(prev_words):
+                if len(prev_words) - start_wi > span_limit:
+                    continue
                 if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
                     continue
-                li = 1
-                used_words = {start_wi}
-                wi = start_wi
-                ci = 1
-                while li < len(letters) and wi < len(prev_words):
-                    w = prev_words[wi]
-                    pos = w.find(letters[li], ci)
-                    if pos != -1:
-                        used_words.add(wi)
+                li = 0
+                c_inits = 0
+                last_wi = start_wi
+                for wi in range(start_wi, len(prev_words)):
+                    if li < len(letters) and prev_words[wi][0] == letters[li]:
+                        if prev_words[wi] not in _ACR_STOPWORDS:
+                            c_inits += 1
+                        last_wi = wi
                         li += 1
-                        ci = pos + 1
-                    else:
-                        wi += 1
-                        ci = 0
-                if li == len(letters) and (
-                    len(used_words) >= min(len(letters), 2)
-                    or base.lower() in prev_words[-2:]
+                if (
+                    li == len(letters)
+                    and c_inits >= min(len(letters), 2)
+                    and last_wi >= len(prev_words) - 2
+                    and (sw != "the" or (c_inits >= len(letters) - 1 and last_wi == len(prev_words) - 1))
                 ):
-                    matched = True
+                    ordered_init_ok = True
                     break
-            if not matched:
-                continue
-        else:
-            # Plain `(ACR)`: reject non-defining parentheticals (`by the sequence aligner (BLAST)`,
-            # `public consortium data (ENCODE)`, `on an unseen cohort (AUC)`, `standard threshold (FDR)`,
-            # `deep learning methods (LLM)`, `standard statistical tests (TSS)`) while keeping genuine
-            # initialisms (including internal-stopword forms `LOD`/`IBD`/`GOF`/`ANOVA`, `The ... (TCGA)`,
-            # Latin `in situ/vitro (ISH/IVF)`), reversed immune labels (`Treg`/`TCM`/`TEM`),
-            # literal-prefix phrases (`the WASP2 pipeline (WASP2)`), and syllabic/hyphenated forms (`Hi-C`, `SuRE`, `GTEx`, `PCoA`, `t-SNE`).
-            content_words = [w for w in prev_words if w not in _ACR_STOPWORDS]
-            if not content_words:
-                continue
-            # 1. Exact/stem token already present in preceding content words (e.g. `WASP2 ... (WASP2)`, `CRISPR-... (CRISPR-Cas9)`)
-            acr_parts = [p.lower() for p in re.split(r"[-/]", base) if len(p) >= 2]
-            literal_hit = base.lower() in content_words or any(
-                len(p) >= 4 and any(w.startswith(p) for w in content_words) for p in acr_parts
-            )
-            if not literal_hit:
-                # 2. Ordered word-initial initialism across `prev_words` (allowing internal stopwords, leading `the` for len>=4, Latin `in X`)
-                ordered_init_ok = False
+
+            # 3. Ordered syllabic/portmanteau/hyphenated match anchored at a valid starting word initial
+            syllabic_ok = False
+            if not ordered_init_ok:
                 for start_wi, sw in enumerate(prev_words):
+                    if len(prev_words) - start_wi > span_limit:
+                        continue
                     if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
                         continue
-                    li = 0
-                    c_inits = 0
-                    last_wi = start_wi
-                    for wi in range(start_wi, len(prev_words)):
-                        if li < len(letters) and prev_words[wi][0] == letters[li]:
-                            if prev_words[wi] not in _ACR_STOPWORDS:
-                                c_inits += 1
-                            last_wi = wi
-                            li += 1
-                    if (
-                        li == len(letters)
-                        and c_inits >= min(len(letters), 2)
-                        and last_wi >= len(prev_words) - 2
-                        and (sw != "the" or (c_inits >= len(letters) - 1 and last_wi == len(prev_words) - 1))
-                    ):
-                        ordered_init_ok = True
-                        break
+                    res = _best_ordered_match(prev_words, start_wi, letters, require_first_initial=True)
+                    if res is None:
+                        continue
+                    c_inits, d_words, last_wi, last_init = res
+                    if d_words < min(len(letters), 2) or c_inits < 2 or last_wi < len(prev_words) - 2:
+                        continue
+                    if sw == "the" and not (c_inits >= 3 and last_wi == len(prev_words) - 1):
+                        continue
+                    if base.isupper() and len(letters) <= 3:
+                        # Tight 2-word syllabic allowance for 3-letter all-caps (`DNA`, `RNA`, `ATP`, `PGS`, `IQR`)
+                        if start_wi < len(prev_words) - 2:
+                            continue
+                        if last_init == 0 and prev_words[last_wi].endswith("s") and letters[-1] == "s":
+                            continue
+                    syllabic_ok = True
+                    break
+                # Hyphenated mixed-case fallback (`chromosome conformation capture (Hi-C)`)
+                if not syllabic_ok and "-" in acr and not base.isupper():
+                    upper_anchors = {ch.lower() for ch in base if ch.isupper()}
+                    if any(w[0] in upper_anchors for w in local_content):
+                        res = _best_ordered_match(local_content, 0, letters, require_first_initial=False)
+                        if res is not None and res[1] >= min(len(letters), 2) and res[2] >= len(local_content) - 2:
+                            syllabic_ok = True
+                # Single-word numbered-compound fallback (`interleukin-6 (IL-6)`, `interferon-1 (IFN-1)`)
+                if not syllabic_ok and re.search(r"-\d+$", base) and prev_words[-1] not in _ACR_STOPWORDS:
+                    num_sfx = re.search(r"-(\d+)$", base).group(1)
+                    if re.search(rf"[\s\-]+{re.escape(num_sfx)}[*_\"'”’]*\s*$", prefix):
+                        res = _best_ordered_match([prev_words[-1]], 0, letters, require_first_initial=True)
+                        if res is not None:
+                            syllabic_ok = True
 
-                # 3. Ordered syllabic/portmanteau/hyphenated match anchored at a valid starting word initial
-                syllabic_ok = False
-                if not ordered_init_ok:
-                    for start_wi, sw in enumerate(prev_words):
-                        if not sw.startswith(letters[0]) or not _valid_acr_start(prev_words, start_wi, letters):
-                            continue
-                        res = _best_ordered_match(prev_words, start_wi, letters, require_first_initial=True)
-                        if res is None:
-                            continue
-                        c_inits, d_words, last_wi, last_init = res
-                        if d_words < min(len(letters), 2) or c_inits < 2 or last_wi < len(prev_words) - 2:
-                            continue
-                        if sw == "the" and not (c_inits >= 3 and last_wi == len(prev_words) - 1):
-                            continue
-                        if base.isupper() and len(letters) <= 3:
-                            # Tight 2-word syllabic allowance for 3-letter all-caps (`DNA`, `RNA`, `ATP`, `PGS`, `IQR`)
-                            if start_wi < len(prev_words) - 2:
-                                continue
-                            if last_init == 0 and prev_words[last_wi].endswith("s") and letters[-1] == "s":
-                                continue
-                        syllabic_ok = True
-                        break
-                    # Hyphenated mixed-case fallback (`chromosome conformation capture (Hi-C)`)
-                    if not syllabic_ok and "-" in acr and not base.isupper():
-                        upper_anchors = {ch.lower() for ch in base if ch.isupper()}
-                        if any(w[0] in upper_anchors for w in content_words):
-                            res = _best_ordered_match(content_words, 0, letters, require_first_initial=False)
-                            if res is not None and res[1] >= min(len(letters), 2) and res[2] >= len(content_words) - 2:
-                                syllabic_ok = True
+            # 4. Reversed immune-cell labels (`regulatory T (Treg)`, `central memory CD4+ T (TCM)`, `effector memory CD8+ T (TEM)`)
+            reversed_prefix = False
+            if not ordered_init_ok and not syllabic_ok:
+                rev_segs = [seg.lower() for seg in re.findall(r"[A-Z][a-z]*", base)]
+                if len(rev_segs) == 1 and len(base) >= 3 and base[0].isupper() and base[1:].islower():
+                    rev_segs = [base[0].lower(), base[1:].lower()]
+                if (
+                    len(rev_segs) >= 2
+                    and (not base.isupper() or rev_segs[0] in local_content)
+                    and _distinct_prefix_assign(rev_segs, local_content)
+                ):
+                    reversed_prefix = True
 
-                # 4. Reversed immune-cell labels (`regulatory T (Treg)`, `central memory CD4+ T (TCM)`, `effector memory CD8+ T (TEM)`)
-                reversed_prefix = False
-                if not ordered_init_ok and not syllabic_ok:
-                    rev_segs = [seg.lower() for seg in re.findall(r"[A-Z][a-z]*", base)]
-                    if len(rev_segs) == 1 and len(base) >= 3 and base[0].isupper() and base[1:].islower():
-                        rev_segs = [base[0].lower(), base[1:].lower()]
-                    if (
-                        len(rev_segs) >= 2
-                        and (not base.isupper() or rev_segs[0] in content_words)
-                        and _distinct_prefix_assign(rev_segs, content_words)
-                    ):
-                        reversed_prefix = True
-
-                if not (ordered_init_ok or syllabic_ok or reversed_prefix):
-                    continue
+            if not (ordered_init_ok or syllabic_ok or reversed_prefix):
+                continue
         defs.setdefault(acr, m.start())
     return defs
 
@@ -957,6 +943,14 @@ def acr_variants(acr: str) -> list[str]:
     out = [acr]
     if acr.endswith("s") and not acr.endswith("ss") and (len(acr) >= 4 or (len(acr) == 3 and acr[-2].isupper())):
         out.append(acr[:-1])
+    return out
+
+
+def acr_usage_variants(acr: str) -> list[str]:
+    """Usage variants for bare-prose lookups: includes plural `ACRs` for singular-defined acronyms (`SNP` -> `SNPs`)."""
+    out = acr_variants(acr)
+    if not acr.endswith("s") and len(acr) >= 2 and acr[-1].isalnum():
+        out.append(acr + "s")
     return out
 
 
@@ -1000,7 +994,7 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
     for acr, def_pos in sorted(defs.items()):
         if acr in skip_short:
             continue
-        pat_parts = [re.escape(v) for v in acr_variants(acr)]
+        pat_parts = [re.escape(v) for v in acr_usage_variants(acr)]
         pat = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(pat_parts)})(?![A-Za-z0-9_])")
         for m in pat.finditer(masked):
             # Ignore acronym suffixes embedded inside capitalized proper tool names (e.g. `ToolX-MSA`)
@@ -1032,7 +1026,7 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
     for acr in sorted(set(old_defs) - set(new_defs)):
         if any(v in new_def_variants for v in acr_variants(acr)):
             continue
-        pat_parts = [re.escape(v) for v in acr_variants(acr)]
+        pat_parts = [re.escape(v) for v in acr_usage_variants(acr)]
         if re.search(rf"(?<![A-Za-z0-9_])(?:{'|'.join(pat_parts)})(?![A-Za-z0-9_])", new_clean):
             lost_definitions.append(acr)
 
@@ -1090,24 +1084,25 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
 
 _NON_MARKUP_STAR_RE = re.compile(
     r"(?:"
-    r"(?<=[¹²³⁴⁵⁶⁷⁸⁹%])(\*{1,3})"
-    r"|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})"
-    r"|(?<![\w*])[A-Za-z](\*)"
-    r")(?=[\s,.;:)\]/=\-]|$)"
+    r"(?:(?<=[¹²³⁴⁵⁶⁷⁸⁹%])(\*{1,3})|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})|(?<![\w*])[A-Za-z](\*))(?=[\s,.;:)\]/=\-]|$)"
+    r"|(?<=[A-Z0-9])(\*)(?=\d+(?!\*))"
+    r"|(?<![\w*])[A-Za-z](\*)(?=[A-Za-z][A-Za-z0-9]*(?!\*))"
+    r")"
 )
 
 
 def _strip_non_markup_stars(text_s: str) -> str:
     """
-    Parity-aware exemption for trailing scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
-    `0.001***`, `x*`, `x*/y*`, `x*=0.5`): strips a candidate trailing star run ONLY when
-    preceding bold/italic counts are even, so closing markup like `*Figure 1*`, `*P < 0.05*`,
-    `**20%**`, `*R²*`, `**P < 0.01**`, and `*J. R. Stat. Soc. B*` stays balanced.
+    Parity-aware exemption for scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
+    `0.001***`, `x*`, `x*/y*`, `x*=0.5`, `HLA-B*27`, `CYP2D6*4`, `O(n*log n)`, `N*k`):
+    strips a candidate star run ONLY when preceding bold/italic counts are even, so closing
+    markup like `*Figure 1*`, `*P < 0.05*`, `**20%**`, `*R²*`, `**P < 0.01**`, and
+    `*J. R. Stat. Soc. B*` stays balanced.
     """
     out_parts: list[str] = []
     last = 0
     for m in _NON_MARKUP_STAR_RE.finditer(text_s):
-        grp_idx = 1 if m.group(1) is not None else (2 if m.group(2) is not None else 3)
+        grp_idx = next(i for i in range(1, 6) if m.group(i) is not None)
         star_start, star_end = m.start(grp_idx), m.end(grp_idx)
         k = star_end - star_start
         bold_add, italic_add = k // 2, k % 2
@@ -1136,8 +1131,14 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
             add_issue("odd_backticks")
         # Strip complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
         clean_p = MD_LINK_RE.sub(" ", no_code)
-        # Strip display math `$$...$$` and Pandoc-style inline `$...$` (ignoring currency `$5` & `\$`)
+        # Strip display math `$$...$$`, exempt standalone currency (`$5`, `$500`, `$1,200.50`, `$5M`),
+        # then strip Pandoc-style inline `$...$` (leaving escaped `\$` alone)
         no_math = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean_p)
+        no_math = re.sub(
+            r"(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-]|$)(?!\s+[*/=<>^\\])",
+            " ",
+            no_math,
+        )
         no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$(?!\d)", " ", no_math)
         # Exempt mathematical half-open numeric intervals like `[0, 1)`, `(0, 1]`, `[0%, 100%)`
         # strictly on numeric endpoints so nested CIs like `(+18.4 pp [+13.5, +23.4])` stay untouched
@@ -1193,13 +1194,13 @@ def count_em_dashes_prose(text: str) -> tuple[int, list[int]]:
     clean = strip_references_section(strip_yaml_frontmatter(text))
     total = 0
     lines = []
-    in_code = False
+    fence_char: str | None = None
     for i, ln in enumerate(clean.splitlines(), 1):
         s = ln.lstrip()
-        if s.startswith("```"):
-            in_code = not in_code
+        is_fence, fence_char = _fence_toggle(s.strip(), fence_char)
+        if is_fence:
             continue
-        if in_code or s.startswith("|"):
+        if fence_char is not None or s.startswith("|"):
             continue
         c = INLINE_CODE_RE.sub("", ln).count("—")
         if c:
@@ -1216,22 +1217,26 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
 
     prose_only = INLINE_CODE_RE.sub(" ", strip_non_prose(strip_references_section(new_text)))
     mixed_spelling = []
-    for uk, us in UK_US_PAIRS:
-        n_uk = count_prose_spelling(uk, prose_only)
-        n_us = count_prose_spelling(us, prose_only)
+    for uk_forms, us_forms in UK_US_FAMILIES:
+        uk_hits = [(w, count_prose_spelling(w, prose_only)) for w in uk_forms]
+        us_hits = [(w, count_prose_spelling(w, prose_only)) for w in us_forms]
+        n_uk = sum(c for _, c in uk_hits)
+        n_us = sum(c for _, c in us_hits)
         if n_uk > 0 and n_us > 0:
-            mixed_spelling.append({"uk": uk, "uk_count": n_uk, "us": us, "us_count": n_us})
+            uk_lbl = "/".join(w for w, c in uk_hits if c > 0)
+            us_lbl = "/".join(w for w, c in us_hits if c > 0)
+            mixed_spelling.append({"uk": uk_lbl, "uk_count": n_uk, "us": us_lbl, "us_count": n_us})
 
     ai_hits = []
     # 1. Decorative horizontal rules in body prose (outside YAML frontmatter, code fences, and non-body sections)
-    in_code = False
+    fence_char: str | None = None
     skip_hr_level: int | None = None
     for i, ln in enumerate(strip_yaml_frontmatter(new_text).splitlines(), 1):
         s = ln.strip()
-        if s.startswith("```"):
-            in_code = not in_code
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence:
             continue
-        if in_code:
+        if fence_char is not None:
             continue
         mh = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if mh:
@@ -1245,7 +1250,7 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
             if skip_hr_level is not None and lvl <= skip_hr_level:
                 skip_hr_level = None
             continue
-        if skip_hr_level is None and s in ("---", "***", "___"):
+        if skip_hr_level is None and _HR_RE.match(s):
             ai_hits.append({"line": i, "kind": "horizontal_rule", "match": s})
     # 2. Phrase-level AI tells across joined body paragraphs (catches wrapped patterns without flagging Methods/Legends/Refs)
     for line_no, para in iter_paragraphs(new_text, body_only=True):
@@ -1332,7 +1337,7 @@ def main() -> int:
         ap.error("--old is required unless --preflight is set")
 
     new_text = load_text(args.new)
-    old_text = load_text(args.old) if args.old else new_text
+    old_text = new_text if args.preflight else load_text(args.old)
     supp_text = "\n\n".join(load_text(p) for p in args.supp)
     refs_text = load_text(args.refs) if args.refs else None
 
