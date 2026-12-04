@@ -43,9 +43,10 @@ LATEX_TIMES_RE = re.compile(r"\\times(?![A-Za-z])")
 LATEX_TEN_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10\^\{([-+]?\d+)\}")
 TEN_UNICODE_EXP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×x]))10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
 
-# Unit suffixes (longest first; supports compound slash units like ng/mL, mg/kg)
-_SIMPLE_UNIT = r"(?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
-_UNIT_ALT = rf"(?:{_SIMPLE_UNIT}(?:/[munpfµ]?[A-Za-z]+)?)"
+# Unit suffixes (longest first; supports SI units and strictly SI/rate slash denominators like ng/mL, mg/kg, x/day)
+_SIMPLE_UNIT = r"(?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
+_DENOM_UNIT = r"(?:[kcdmunpfµ][gLmMsV]|[gLmMsVhK]|mol|min|hr|day|wk|yr|bp|kb|Mb|Gb)"
+_UNIT_ALT = rf"(?:{_SIMPLE_UNIT}(?:/{_DENOM_UNIT})?)"
 
 # Matches standalone numeric literals including bare 10^b, a×10^b, aeb, leading-dot decimals (.05, -.12),
 # percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 100ng/mL, 24.9pp, 25X).
@@ -54,13 +55,13 @@ SCI_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:"
     rf"(?:[-+])?10\^[-+]?\d+{_UNIT_ALT}?"
-    rf"|(?:[-+])?(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+)(?:\s*[×x]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
+    rf"|(?:[-+])?(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
     r")"
     r"(?!(?:[A-Za-z0-9_]|\.\d))"
 )
 
 UNIT_SUFFIX_RE = re.compile(
-    r"((?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])(?:/[munpfµ]?[A-Za-z]+)?)$"
+    rf"((?:%|pp|min|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[kcdmunpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])(?:/{_DENOM_UNIT})?)$"
 )
 
 CITATION_BRACKET_RE = re.compile(r"\[\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*\](?!\()")
@@ -76,7 +77,7 @@ FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
 INLINE_NON_BODY_PARA_RE = re.compile(
     r"^(?:"
     r"!\[|"
-    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\s*[.:|—–]|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[A-Za-z]?(?:\*{1,2}\s*[.:|—–]|\s*[.:|—–])|"
     r"\*(?:Abbreviations|Note|Notes)\s*[:.]|"
     r"\*Dimensions\b[^\n]*Abbreviations:|"
     r"\*[†‡]|"
@@ -113,11 +114,22 @@ NON_BODY_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
+_PANEL_TOK = r"S?\d+[A-Za-z](?:[–\-][A-Za-z])?"
 PANEL_XREF_RE = re.compile(
-    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs?\.?|Figures?|Tables?)\s+S?\d+[A-Za-z]\b"
+    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs?\.?|Figures?|Tables?)\s+"
+    rf"{_PANEL_TOK}(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*{_PANEL_TOK})*\b"
 )
 DECADE_AGE_RE = re.compile(
-    r"\b(?:1[5-9]\d0|20[0-2]0)s\b|\b(?:the|their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
+    r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
+    re.IGNORECASE,
+)
+_ENTITY_LABEL_RE = re.compile(
+    r"\b(?:Table|Fig\.?|Figure|Phase|Type|Stage|Cohort|Group|Mode|Step|Note|Tier|Fold|Model|"
+    r"Experiment|Class|Arm|Grade|Cluster|Version|v|Part|Section|Chapter|Panel|Chromosome|Chr)\s+$",
+    re.IGNORECASE,
+)
+_STAT_BEFORE_NUM_RE = re.compile(
+    r"\b(?:median|mean|average|avg|IQR|CI|CIs|OR|HR|RR|beta|β|slope|effect|rate|score|auc|auroc|r|rho|ρ|tau|τ)\s*(?:[=:~]\s*)?$",
     re.IGNORECASE,
 )
 
@@ -179,20 +191,27 @@ def strip_references_section(text: str) -> str:
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `CI: [12, 18]`, or `45 [32, 58]`."""
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[2020–2024]`, `CI: [12, 18]`, or `Median 45 [32, 58]`."""
     def repl(m: re.Match) -> str:
         grp = m.group(1)
         nums = [int(x) for x in re.findall(r"\d+", grp)]
-        if any(x == 0 for x in nums):
+        if any(x == 0 or x > 500 for x in nums):
             return m.group(0)
-        before = text[max(0, m.start() - 30):m.start()]
+        before = text[max(0, m.start() - 40):m.start()]
         if ("," in grp or "–" in grp or "-" in grp):
             if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
                 return m.group(0)
             if len(nums) == 2 and nums[0] < nums[1]:
-                m_prev = re.search(r"(-?\d+(?:\.\d+)?)%?\s+$", before)
+                m_prev = re.search(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)(%?)\s+$", before)
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
-                    return m.group(0)
+                    pre_num = before[:m_prev.start()]
+                    if not _ENTITY_LABEL_RE.search(pre_num) and (
+                        m_prev.group(2) == "%"
+                        or "." in m_prev.group(1)
+                        or m_prev.group(1).startswith("-")
+                        or _STAT_BEFORE_NUM_RE.search(pre_num)
+                    ):
+                        return m.group(0)
         return ""
     return CITATION_BRACKET_RE.sub(repl, text)
 
@@ -246,13 +265,11 @@ def normalize_token(tok: str) -> str:
     m_bare = re.fullmatch(rf"(-?)10\^([-+]?\d+)({_UNIT_ALT}?)", t)
     if m_bare:
         sign, exp, unit = m_bare.group(1), int(m_bare.group(2)), m_bare.group(3)
-        if unit in ("×", "X"):
-            unit = "x"
+        unit = re.sub(r"^[×X](?=/|$)", "x", unit)
         return f"{sign}1e{exp}{unit}"
-    t = re.sub(r"\s*[×x]\s*10\^", "e", t)
+    t = re.sub(r"\s*[×xX]\s*10\^", "e", t)
     t = re.sub(r"[eE]\+?", "e", t)
-    if t.endswith(("×", "X")):
-        t = t[:-1] + "x"
+    t = re.sub(r"(?<=\d)[×X](?=/|$)", "x", t)
     return t
 
 
@@ -476,26 +493,35 @@ def extract_numbers_with_context(text: str) -> dict[str, list[str]]:
 
 
 def strip_methods_and_legends(text: str) -> str:
-    """Strip non-body sections (anchored H2/H3 + H1 References), Pandoc figure divs, and inline figure/table legends/footnotes."""
+    """Strip non-body sections (anchored H2/H3 + H1 References), Pandoc figure divs, and inline figure/table legends/footnotes (paragraph-level parity with check_integrity.py)."""
     clean = strip_yaml_and_comments(text)
-    out = []
+    paras: list[str] = []
+    buf: list[str] = []
     skip_level: int | None = None
     in_code = False
     in_fenced_div = False
-    in_inline_non_body = False
+    in_blockquote = False
+
+    def flush() -> None:
+        nonlocal buf, in_blockquote
+        if buf:
+            joined = " ".join(buf)
+            if not INLINE_NON_BODY_PARA_RE.match(joined):
+                paras.append(joined)
+            buf = []
+        in_blockquote = False
+
     for ln in clean.splitlines():
         s = ln.strip()
         if s.startswith("```"):
+            flush()
             in_code = not in_code
-            in_inline_non_body = False
-            out.append("")
             continue
         if in_code:
             continue
         if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
+            flush()
             in_fenced_div = True
-            in_inline_non_body = False
-            out.append("")
             continue
         if in_fenced_div:
             if FENCED_DIV_CLOSE_RE.match(s):
@@ -503,8 +529,7 @@ def strip_methods_and_legends(text: str) -> str:
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
-            in_inline_non_body = False
-            out.append("")
+            flush()
             lvl = len(m.group(1))
             sec = _clean_heading_text(m.group(2))
             if skip_level is not None and lvl > skip_level:
@@ -516,30 +541,28 @@ def strip_methods_and_legends(text: str) -> str:
                 skip_level = None
             continue
         if s.startswith("#"):
-            in_inline_non_body = False
-            out.append("")
+            flush()
             continue
-        if skip_level is None:
-            if not s or s.startswith("|") or s in ("---", "***", "___"):
-                in_inline_non_body = False
-                out.append(ln)
-                continue
-            if s.startswith("!["):
-                in_inline_non_body = False
-                out.append("")
-                continue
-            if LIST_ITEM_RE.match(ln) or s.startswith(">"):
-                in_inline_non_body = False
-                out.append(ln)
-                continue
-            if INLINE_NON_BODY_PARA_RE.match(s):
-                in_inline_non_body = True
-                out.append("")
-                continue
-            if in_inline_non_body:
-                continue
-            out.append(ln)
-    return "\n".join(out)
+        if skip_level is not None:
+            continue
+        if not s or s.startswith("|") or s in ("---", "***", "___") or s.startswith("!["):
+            flush()
+            continue
+        if s.startswith(">"):
+            if not in_blockquote:
+                flush()
+                in_blockquote = True
+            buf.append(re.sub(r"^>\s?", "", s))
+            continue
+        if in_blockquote:
+            flush()
+        if LIST_ITEM_RE.match(ln):
+            flush()
+            buf.append(s)
+            continue
+        buf.append(s)
+    flush()
+    return "\n\n".join(paras)
 
 
 def split_sentences(text: str) -> list[str]:

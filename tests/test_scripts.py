@@ -312,6 +312,40 @@ class TestAuditNumbers(unittest.TestCase):
         self.assertNotIn("55", an.extract_numbers_with_context(doc_body))
         self.assertNotIn("2024", an.extract_numbers_with_context(doc_body))
 
+    def test_v112_slash_prose_entity_cites_plural_panels_si_units_and_decades(self):
+        # H1: compound slash units stay restricted to SI/rate denominators; prose after `/` stays split; ×/X normalize before /
+        for s, expected in [
+            ("50%/control", {"50%"}),
+            ("100%/donor", {"100%"}),
+            ("10bp/peak", {"10bp"}),
+            ("50%/non-responders", {"50%"}),
+            ("10kb/cis-element", {"10kb"}),
+            ("2×/week", {"2x"}),
+            ("2X/day vs 2×/day vs 2x/day", {"2x/day"}),
+            ("100ng/mL and 5mg/kg", {"100ng/mL", "5mg/kg"}),
+        ]:
+            self.assertEqual(set(an.extract_numbers_with_context(s).keys()), expected, msg=s)
+        self.assertEqual(an.split_unit("2x/day"), ("2", "x/day"))
+
+        # H2 & M3: citations after digit-suffixed genes/tools/entity labels stripped; year ranges [2020–2024] preserved
+        for s in ["BRCA2 [1–4]", "AlphaFold2 [1–5]", "H3K4me3 [1–5]", "hg38 [20–45]", "WASP2 [1–3]", "Phase 2 [1–3]"]:
+            got = set(an.extract_numbers_with_context(s).keys())
+            self.assertNotIn("1", got, msg=s)
+            self.assertNotIn("4", got, msg=s)
+            self.assertNotIn("20", got, msg=s)
+        self.assertEqual(set(an.extract_numbers_with_context("Data from [2020–2024] and [2020].").keys()), {"2020", "2024"})
+
+        # M1: plural & range panel cross-refs do not emit phantom negative units or trailing panel letters
+        for s in ["Figs. 1g–2h", "Fig. 2a–2g", "Figs. 2g, 3h, and 4k", "Extended Data Figs. 1a and 2g", "Tables 1B and 2M"]:
+            self.assertEqual(set(an.extract_numbers_with_context(s).keys()), set(), msg=s)
+
+        # M4 & M7: attached SI units (kg, km, cm, kHz, MHz, dL), 2X10^-5, PCR durations (`the 30s denaturation`), and 2030s
+        s_si = "10kg, 10km, 10cm, 10kHz, 10MHz, 10dL, 2X10^-5, during the 30s denaturation and the 60s extension in the 2030s."
+        self.assertEqual(
+            set(an.extract_numbers_with_context(s_si).keys()),
+            {"10kg", "10km", "10cm", "10kHz", "10MHz", "10dL", "2e-5", "30s", "60s"},
+        )
+
 
 class TestCheckIntegrity(unittest.TestCase):
     def test_hard_wrapped_markdown_and_tables(self):
@@ -689,6 +723,88 @@ class TestCheckIntegrity(unittest.TestCase):
         # LOW: sentence-initial `Modeling of` vs `modelling` caught as mixed UK/US spelling
         mix_doc = "Modeling of gene expression showed improved modelling.\n"
         self.assertEqual(len(ci.check_hygiene(mix_doc, mix_doc)["mixed_uk_us_spelling"]), 1)
+
+    def test_v112_entity_cites_acronyms_xrefs_stars_and_body_parity(self):
+        # H2 & M3: citations after digit-suffixed genes/tools/entity labels kept; [2020–2024] not a citation
+        for s, exp in [
+            ("BRCA2 [1–4]", [1, 2, 3, 4]),
+            ("AlphaFold2 [1–5]", [1, 2, 3, 4, 5]),
+            ("H3K4me3 [1–5]", [1, 2, 3, 4, 5]),
+            ("hg38 [20–45]", list(range(20, 46))),
+            ("WASP2 [1–3]", [1, 2, 3]),
+            ("Table 2 [1–4]", [1, 2, 3, 4]),
+            ("Phase 2 [1–3]", [1, 2, 3]),
+            ("Data from [2020–2024] were analyzed.", []),
+        ]:
+            self.assertEqual(ci.parse_citations(s), exp, msg=s)
+
+        # H3: non-defining parentheticals rejected cleanly (0 false positives)
+        for s in [
+            "We searched sequences by the sequence aligner (BLAST).",
+            "We ran a standard statistical test (ANOVA).",
+            "We downloaded public consortium data (ENCODE).",
+            "We analyzed data from the cancer cohort (TCGA).",
+            "We applied a linear method to each cohort (PCA).",
+            "We evaluated on an unseen cohort (AUC).",
+            "We filtered peaks from a standard threshold (FDR).",
+            "We scored states with the standard model (HMM).",
+        ]:
+            self.assertEqual(ci.extract_defined_acronyms(s), {}, msg=s)
+        # M7.1: single-newline wrap inside self-referencing expansion does not trigger used_before_defined
+        wrap_self = "We ran the WASP2 allele-specific\npipeline (WASP2) on all samples.\n"
+        self.assertEqual(ci.find_used_before_defined(wrap_self, ci.extract_defined_acronyms(wrap_self)), [])
+
+        # H4 & M2: plural panel lists, bold/paren/verb endings, uppercase panels, Note heading with fig mention, dotless Fig 1
+        for s, exp in [
+            ("Figs. 1a–c and 2", {"Fig. 1", "Fig. 2"}),
+            ("Extended Data Figs. 1a,b and 2a", {"Extended Data Fig. 1", "Extended Data Fig. 2"}),
+            ("Supplementary Figs. S1a–c and S2", {"Supplementary Fig. 1", "Supplementary Fig. 2"}),
+            ("**Supplementary Tables 1 and 2**", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("**Figs. 1, 2, and 3**", {"Fig. 1", "Fig. 2", "Fig. 3"}),
+            ("Figs. 1 and 2 (top panels)", {"Fig. 1", "Fig. 2"}),
+            ("Supplementary Tables 1 and 2 include all cohorts.", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("Supplementary Notes 1 and 2 describe the model.", {"Supplementary Note 1", "Supplementary Note 2"}),
+            ("Fig. 1A and Figure 2B and Table S1A", {"Fig. 1", "Fig. 2", "Supplementary Table 1"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+        # Note heading mentioning (Supplementary Fig. 2) must NOT activate missing-figure blocker
+        self.assertEqual(
+            ci.find_missing_supp_targets(
+                ci.extract_xref_bases("See Supplementary Figs. 1 and 2 and Supplementary Note 1."),
+                "## Supplementary Note 1: Robustness checks (Supplementary Fig. 2)\nDetails.\n",
+            ),
+            [],
+        )
+        # Dotless `## Supplementary Fig 1` registers in supp_bases (no self-contradiction)
+        self.assertEqual(
+            ci.find_missing_supp_targets(
+                ci.extract_xref_bases("See Supplementary Fig. 1."),
+                "## Supplementary Fig 1\nCaption.\n",
+            ),
+            [],
+        )
+
+        # M5: paragraph-initial significance footnotes and hyphenated F*-statistic
+        for s in [
+            "*, *P* < 0.05; **, *P* < 0.01; ***, *P* < 0.001.",
+            "*, P < 0.05; **, P < 0.01; ***, P < 0.001.",
+            "We computed the F*-statistic.",
+        ]:
+            self.assertEqual(ci.find_unbalanced_markup(s), [], msg=s)
+
+        # M6: `**Figure 1**.` / `> **Figure 2.**` / wrapped `Note:` parity between check_integrity and audit_numbers
+        doc_m6 = (
+            "**Figure 1**. Overview of AUC.\n\n"
+            "> **Figure 2.** Quoted legend.\n\n"
+            "Wrapped body line and\n"
+            "Note: continuation.\n\n"
+            "We define area under the curve (AUC).\n"
+        )
+        ci_paras = [p for _, p in ci.iter_paragraphs(doc_m6, body_only=True)]
+        an_paras = an.iter_paragraphs(an.strip_methods_and_legends(doc_m6))
+        self.assertEqual(ci_paras, an_paras)
+        self.assertEqual(len(ci_paras), 2)
+        self.assertEqual(ci.find_used_before_defined(doc_m6, ci.extract_defined_acronyms(doc_m6)), [])
 
 
 if __name__ == "__main__":

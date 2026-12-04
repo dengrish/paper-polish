@@ -43,35 +43,34 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # Numeric citation groups like [1], [1,2], [3–5], [1, 3-5, 12] (not followed by '(' for md links)
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
-# Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, Oxford commas, and wrapped lines)
-# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold`.
-# `_XCONT_GUARD` stops plural `,`/`and` continuations from swallowing unrelated clause counts (`and 20 cohorts`).
-_XID = r"S?\d+[a-z]?(?!(?:[0-9A-Za-z%×]|\.\d|-fold\b))"
-_XCONT_OK = (
-    r"(?="
-    r"[\s]*[),.;:\]\[\-–—]|$"
-    r"|\s+(?:and|or|in|of|to|for|on|at|by|with|from|as|vs\.?|versus|respectively|also"
-    r"|show(?:s|ed|ing)?|compare(?:s|d)?|list(?:s|ed)?|report(?:s|ed)?|provide(?:s|d)?"
-    r"|contain(?:s|ed)?|summari[sz]e(?:s|d)?|present(?:s|ed)?|display(?:s|ed)?|give(?:s|n)?|gave"
-    r"|confirm(?:s|ed)?|demonstrate(?:s|d)?|illustrate(?:s|d)?|depict(?:s|ed)?|detail(?:s|ed)?"
-    r"|are|were|is|was|have|had|can|may|will|highlight(?:s|ed)?|reveal(?:s|ed)?|test(?:s|ed)?)\b"
-    r")"
+# Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, uppercase/subpanel lists, Oxford commas)
+# `_XID` prevents greedy `\d+` backtracking before digits/`%`/`×`/decimals/`-fold` while supporting `1A`, `1a–c`, `1a,b`, `S1a–c`.
+# `_XCONT_OK` stops plural `,`/`and` continuations from swallowing unrelated countable-noun clauses (`and 20 cohorts`).
+_XID = r"S?\d+(?:[A-Za-z](?:(?:[–\-][A-Za-z]|,[A-Za-z])+)?(?![0-9A-Za-z%×]|\.\d|-fold\b)|(?![0-9A-Za-z%×]|\.\d|-fold\b))"
+_XCONT_BLOCK_NOUNS = (
+    r"cohorts?|samples?|donors?|patients?|cells?|variants?|sites?|loci|locus|genes?|peaks?|"
+    r"studies|study|models?|blocks?|rows?|pairs?|tracks?|chromosomes?|tissues?|datasets?|lines?|"
+    r"tumours?|tumors?|assays?|controls?|individuals?|subjects?|replicates?|experiments?|cases?|"
+    r"trials?|features?|markers?|snps?|snvs?|indels?|reads?|hits?|tests?|mutations?|clusters?|"
+    r"groups?|classes?|types?|points?|years?|months?|days?|hours?|minutes?|seconds?|events?|"
+    r"elements?|regions?|proteins?|species|strains?|isolates?|phyla|clades?|fold|bp|kb|Mb|Gb|pp"
 )
+_XCONT_OK = rf"(?!\s+(?:{_XCONT_BLOCK_NOUNS})\b)"
 XREF_PLURAL_RE = re.compile(
     r"\b("
-    r"Extended\s+Data\s+(?:Figs\.|Figures|Tables)"
-    r"|Supplementary\s+(?:Figs\.|Figures|Tables|Notes)"
-    r"|Supp\.?\s*(?:Figs\.|Figures|Tables|Notes)"
-    r"|Figs\.|Figures|Tables"
+    r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
+    r"|Supplementary\s+(?:Figs\.?|Figures|Tables|Notes)"
+    r"|Supp\.?\s*(?:Figs\.?|Figures|Tables|Notes)"
+    r"|Figs\.?|Figures|Tables"
     r")\s*"
     rf"({_XID}(?:\s*[–\-]\s*{_XID})?(?:\s*(?:,\s*and\b|,|\band\b)\s*{_XID}(?:\s*[–\-]\s*{_XID})?{_XCONT_OK})*)"
 )
 XREF_SINGULAR_RE = re.compile(
     r"\b("
-    r"Extended\s+Data\s+(?:Fig\.|Figure|Table)"
-    r"|Supplementary\s+(?:Fig\.|Figure|Table|Note)"
-    r"|Supp\.?\s*(?:Fig\.|Figure|Table|Note)"
-    r"|Fig\.|Figure|Table"
+    r"Extended\s+Data\s+(?:Fig\.?|Figure|Table)"
+    r"|Supplementary\s+(?:Fig\.?|Figure|Table|Note)"
+    r"|Supp\.?\s*(?:Fig\.?|Figure|Table|Note)"
+    r"|Fig\.?|Figure|Table"
     r")\s*"
     rf"({_XID}(?:\s*[–\-]\s*{_XID})?)"
 )
@@ -265,7 +264,7 @@ FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
 INLINE_NON_BODY_PARA_RE = re.compile(
     r"^(?:"
     r"!\[|"
-    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\s*[.:|—–]|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[A-Za-z]?(?:\*{1,2}\s*[.:|—–]|\s*[.:|—–])|"
     r"\*(?:Abbreviations|Note|Notes)\s*[:.]|"
     r"\*Dimensions\b[^\n]*Abbreviations:|"
     r"\*[†‡]|"
@@ -457,6 +456,17 @@ def compute_density(text: str) -> dict:
     }
 
 
+_ENTITY_LABEL_RE = re.compile(
+    r"\b(?:Table|Fig\.?|Figure|Phase|Type|Stage|Cohort|Group|Mode|Step|Note|Tier|Fold|Model|"
+    r"Experiment|Class|Arm|Grade|Cluster|Version|v|Part|Section|Chapter|Panel|Chromosome|Chr)\s+$",
+    re.IGNORECASE,
+)
+_STAT_BEFORE_NUM_RE = re.compile(
+    r"\b(?:median|mean|average|avg|IQR|CI|CIs|OR|HR|RR|beta|β|slope|effect|rate|score|auc|auroc|r|rho|ρ|tau|τ)\s*(?:[=:~]\s*)?$",
+    re.IGNORECASE,
+)
+
+
 def parse_citations(text: str) -> list[int]:
     # Discover Markdown reference-link definitions `[N]: <url>` across the whole file
     # (including under ## References) before masking embedded ## References prose.
@@ -473,26 +483,33 @@ def parse_citations(text: str) -> list[int]:
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
         grp = m.group(1)
-        # Reject closed numeric intervals like [0, 1], CI/IQR intervals (`95% CI: [12, 18]`),
-        # straddling point-estimate intervals (`Median 45 [32, 58]`), or padded brackets.
+        # Reject closed numeric intervals like [0, 1], year ranges like [2020–2024], CI/IQR intervals,
+        # straddling statistical point-estimate intervals (`Median 45 [32, 58]`), or padded brackets.
         if not grp or grp[0].isspace():
             continue
         nums = [int(x) for x in re.findall(r"\d+", grp)]
-        if any(x == 0 for x in nums):
+        if any(x == 0 or x > 500 for x in nums):
             continue
-        before = clean[max(0, m.start() - 30):m.start()]
+        before = clean[max(0, m.start() - 40):m.start()]
         if ("," in grp or "–" in grp or "-" in grp):
             if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
                 continue
             if len(nums) == 2 and nums[0] < nums[1]:
-                m_prev = re.search(r"(-?\d+(?:\.\d+)?)%?\s+$", before)
+                m_prev = re.search(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)(%?)\s+$", before)
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
-                    continue
+                    pre_num = before[:m_prev.start()]
+                    if not _ENTITY_LABEL_RE.search(pre_num) and (
+                        m_prev.group(2) == "%"
+                        or "." in m_prev.group(1)
+                        or m_prev.group(1).startswith("-")
+                        or _STAT_BEFORE_NUM_RE.search(pre_num)
+                    ):
+                        continue
         for part in re.split(r"\s*,\s*", grp.strip()):
             rng = re.split(r"\s*[–\-]\s*", part)
             if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
                 a, b = int(rng[0]), int(rng[1])
-                if 0 < a <= b and (b - a) <= 50:
+                if 0 < a <= b <= 500 and (b - a) <= 50:
                     out.extend(range(a, b + 1))
             elif len(rng) == 1 and rng[0].isdigit():
                 n = int(rng[0])
@@ -634,7 +651,7 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
 
 
 SUPP_FIG_HEADING_RE = re.compile(
-    r"(?m)^(?:#{1,4}\s+[^\n]*|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|Fig\.?\s*S\d+)",
+    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+|Fig\.?\s*S\d+)\b",
     re.IGNORECASE,
 )
 
@@ -739,22 +756,83 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
             if not matched:
                 continue
         else:
-            # Plain `(ACR)`: allow broad scientific abbreviations (incl. `Treg`, `cDC2`, `Hi-C`)
-            # while rejecting obvious non-defining mentions like "the aligner (BLAST)" where the phrase shares
-            # neither an uppercase/initial anchor nor >=2 ordered acronym letters.
-            anchor_chars = {letters[0]} | {ch.lower() for ch in base if ch.isupper()}
-            has_initial = any(w[0] in anchor_chars for w in prev_words)
-            joined_prev = " ".join(prev_words)
-            li = 0
-            pos = 0
-            while li < len(letters):
-                nxt = joined_prev.find(letters[li], pos)
-                if nxt == -1:
-                    break
-                li += 1
-                pos = nxt + 1
-            if not has_initial or li < min(len(letters), 2):
+            # Plain `(ACR)`: reject non-defining parentheticals (`by the sequence aligner (BLAST)`,
+            # `public consortium data (ENCODE)`, `on an unseen cohort (AUC)`, `standard threshold (FDR)`)
+            # while keeping genuine initialisms, reversed immune labels (`regulatory T (Treg)`, `central memory CD4+ T (TCM)`),
+            # literal-prefix phrases (`the WASP2 pipeline (WASP2)`), and syllabic/hyphenated forms (`Hi-C`, `SuRE`, `ChIP-seq`).
+            stopwords = {
+                "a", "an", "the", "of", "in", "on", "to", "for", "by", "with", "from", "at",
+                "as", "and", "or", "is", "are", "was", "were", "be", "this", "that", "these",
+                "those", "its", "their", "our", "each", "all", "into", "over", "via", "per",
+                "we", "they", "it",
+            }
+            content_words = [w for w in prev_words if w not in stopwords]
+            if not content_words:
                 continue
+            # 1. Exact/stem token already present in preceding content words (e.g. `WASP2 ... (WASP2)`, `CRISPR-... (CRISPR-Cas9)`)
+            acr_parts = [p.lower() for p in re.split(r"[-/]", base) if len(p) >= 2]
+            literal_hit = base.lower() in content_words or any(
+                len(p) >= 4 and any(w.startswith(p) for w in content_words) for p in acr_parts
+            )
+            if not literal_hit:
+                # 2. Count distinct content-word initial matches against acronym letters (multiset-capped)
+                rem_letters = list(letters)
+                init_hits = 0
+                for w in content_words:
+                    if w[0] in rem_letters:
+                        rem_letters.remove(w[0])
+                        init_hits += 1
+                # 3. Ordered character match across content words (preferring word initials)
+                joined_content = " ".join(content_words)
+                ord_li = 0
+                pos = 0
+                ord_words: set[int] = set()
+                wi = 0
+                ci = 0
+                while ord_li < len(letters) and wi < len(content_words):
+                    w = content_words[wi]
+                    found_p = w.find(letters[ord_li], ci)
+                    if found_p != -1:
+                        ord_words.add(wi)
+                        ord_li += 1
+                        ci = found_p + 1
+                    else:
+                        wi += 1
+                        ci = 0
+                first_upper = next((ch.lower() for ch in base if ch.isupper()), letters[0])
+                first_init_ok = any(w[0] in (letters[0], first_upper) for w in content_words)
+                # Accept if:
+                # (a) Strong initialism: first letter/first-upper anchors a content-word initial, >=2 distinct
+                #     content-word initials match, and nearly all letters appear in content words (all if len<=3, >=n-1 if len>=4);
+                #     OR all letters match distinct content-word initials (handles reversed `regulatory T (Treg)` / `central memory T (TCM)`).
+                # (b) Syllabic/hyphenated match: all letters appear in order across >=2 content words, last letter
+                #     is in the last 2 content words, and an uppercase letter anchors a content-word initial (`Hi-C`, `SuRE`, `BRCA`, `gnomAD`).
+                all_in_content = all(ch in joined_content for ch in letters)
+                req_ord = len(letters) if len(letters) <= 3 else len(letters) - 1
+                strong_init = (
+                    first_init_ok
+                    and init_hits >= min(len(letters), 2)
+                    and (ord_li >= req_ord or (init_hits >= min(len(letters), 3) and all_in_content) or (len(letters) == 3 and init_hits == 3))
+                )
+                rev_segs = [seg.lower() for seg in re.findall(r"[A-Z][a-z]*", base)]
+                if len(rev_segs) == 1 and len(base) >= 3 and base[0].isupper() and base[1:].islower():
+                    rev_segs = [base[0].lower(), base[1:].lower()]
+                reversed_prefix = (
+                    first_init_ok
+                    and init_hits >= 2
+                    and len(rev_segs) >= 2
+                    and all(any(w.startswith(seg) for w in content_words) for seg in rev_segs)
+                )
+                upper_anchors = {ch.lower() for ch in base if ch.isupper()}
+                syllabic_ok = (
+                    ord_li == len(letters)
+                    and len(ord_words) >= min(len(letters), 2)
+                    and any(letters[-1] in w for w in content_words[-2:])
+                    and (not base.isupper() or init_hits >= 2)
+                    and (first_init_ok or (("-" in acr) and any(w[0] in upper_anchors for w in content_words)))
+                )
+                if not (strong_init or reversed_prefix or syllabic_ok):
+                    continue
         defs.setdefault(acr, m.start())
     return defs
 
@@ -815,9 +893,9 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
                     continue
             if m.start() + 5 < def_pos:
                 # Ignore self-referencing expansion phrases immediately preceding `(ACR)`, e.g.
-                # `the WASP2 allele-specific pipeline (WASP2)` (no clause/sentence break within 60 chars)
+                # `the WASP2 allele-specific pipeline (WASP2)` (allowing single `\n` line wraps, no clause/blank-line break)
                 between = clean[m.end():def_pos]
-                if (def_pos - m.start()) <= 60 and not re.search(r"[.!?;:\n]", between):
+                if (def_pos - m.start()) <= 60 and not re.search(r"[.!?;:]|\n[ \t]*\n", between):
                     continue
                 first_line = clean[:m.start()].count("\n") + 1
                 def_line = clean[:def_pos].count("\n") + 1
@@ -899,7 +977,7 @@ _NON_MARKUP_STAR_RE = re.compile(
     r"(?<=[¹²³⁴⁵⁶⁷⁸⁹%])(\*{1,3})"
     r"|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})"
     r"|(?<![\w*])[A-Za-z](\*)"
-    r")(?=[\s,.;:)\]/=]|$)"
+    r")(?=[\s,.;:)\]/=\-]|$)"
 )
 
 
@@ -956,9 +1034,9 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
             add_issue(f"unbalanced_brackets ({no_intervals.count('[')} vs {no_intervals.count(']')})")
         no_bullet = re.sub(r"^\s*\*\s+", "", no_math)
         no_esc = no_bullet.replace(r"\*", "")
-        # Strip standalone statistical significance markers like `(*, P < 0.05; **, ...; ***, ...)`
+        # Strip standalone statistical significance markers like `(*, P < 0.05; **, ...; ***, ...)` or line-initial `*, P < 0.05;`
         # and literal filesystem/glob wildcards like `scripts/foo/*.py` or `dir/*/` (without touching `1/*k*`)
-        no_sig = re.sub(r"(?<=[\(\s,;])\*{1,3}(?=[\)\s,;:])", "", no_esc)
+        no_sig = re.sub(r"(?:^|(?<=[\(\s,;]))\*{1,3}(?=[\)\s,;:])", "", no_esc)
         no_sig = re.sub(r"(?<=/)\*(?=\.[A-Za-z0-9]+|/|\s|$)|(?<=\s)\*(?=/)", "", no_sig)
         no_sig = _strip_non_markup_stars(no_sig)
         # Decompose every asterisk run of length k into `k // 2` bold markers and `k % 2` italic markers
