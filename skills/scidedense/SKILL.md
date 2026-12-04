@@ -28,17 +28,26 @@ programmatically.
 
 ## Hard Invariants
 
-1. **Zero dropped claims or controls.** Every finding, negative control,
-   sensitivity check, limitation, and honest null remains stated in Main Text,
-   even when its secondary statistics relocate to the Supplement.
-2. **100% numeric conservation.** Every non-redundant number lifted from Main
-   Text must already live in a cited Supplementary Table / Methods section or be
-   written into a structured Supplementary Note (e.g. `Supplementary Note N:
-   Extended Statistics`), verified by [scripts/audit_numbers.py](./scripts/audit_numbers.py).
-3. **Preserve voice, spelling, acronyms, and citations.** Do not re-introduce
-   em-dashes, AI staging phrases (`Strikingly`, `not X but Y`, one-line
-   closers), passive clutter, or >60-word body sentences. Keep UK/US spelling
-   variety intact. When relocating a parenthetical that introduces an acronym's
+1. **Zero dropped claims, controls, or caveats.** Every finding, negative
+   control, non-significance flag (`NS`), limitation/sensitivity caveat (e.g.
+   subgroup undershoot, sweep range, cohort overlap), selection-bias baseline,
+   and protocol provenance tag (`fold-0`, `continuous` vs `stratified`) remains
+   stated in Main Text, even when secondary replicate statistics relocate to
+   the Supplement.
+2. **100% numeric conservation and exact binding.** Every non-redundant number
+   lifted from Main Text must already live in a cited Supplementary Table /
+   Note / Methods section or be written into the matching Supplementary Note,
+   verified by [scripts/audit_numbers.py](./scripts/audit_numbers.py). Never
+   compress two distinct thresholds (`±25%` vs `±10%`), distinct estimators, or
+   distinct tests under one shared modifier or trailing `(*P* = ...)` / `[CI]`,
+   and never replace a concrete contrast with vague glue (`performed similarly`,
+   `inverted both`, `remained NS` without naming the comparator).
+3. **Preserve voice, spelling, acronyms, en dashes, and citations.** Do not
+   re-introduce em-dashes, AI staging phrases (`Strikingly`, `not X but Y`,
+   one-line closers, mechanical triads), passive clutter, or >60-word body
+   sentences. Preserve scientific en dashes (`–`) in numeric ranges and
+   compound modifiers (`1–150 bp`, `cis–trans`) and keep UK/US spelling variety
+   intact. When relocating a parenthetical that introduces an acronym's
    **first expansion** (e.g. `(95% confidence interval [CI])`), move that
    expansion onto the first remaining occurrence of the acronym in Main Text.
    When relocating a clause carrying a **numbered inline citation**, keep the
@@ -63,8 +72,10 @@ Evaluate each parenthetical block and numeric expression in Main Text in order:
   clusters, studies, or cohorts).
 - **Direct contrast pairs** showing direction and magnitude (e.g. `64.2% versus
   41.8%`, `18 of 20 versus 5 of 20`).
-- **Falsification and null counts** bounding a claim (e.g. `0 of 12`, `0 / 15
-  controls`, `*P* = 0.41`).
+- **Falsification, caveats, and null bounds** qualifying a claim (e.g. `0 of
+  12`, `0 / 15 controls`, `*P* = 0.41 NS`, borderline 95% CI when no *P*-value
+  is shown, unconditional selection-bias baselines, cohort-overlap counts, and
+  protocol tags such as `fold-0` or `continuous` vs `stratified`).
 - **One explicit pointer** per de-densified paragraph to the exact Supplementary
   Note or Table holding its relocated numbers.
 
@@ -94,9 +105,10 @@ Evaluate each parenthetical block and numeric expression in Main Text in order:
 
 Only edit a paragraph when it hits at least one concrete trigger below (or when
 the manuscript exceeds an explicit journal word budget):
-- **Parenthetical pile-up:** a sentence has **≥ 3 parenthetical blocks** (or
-  nested `[...]` inside `(...)` beyond a first acronym/CI definition), or a
-  section averages **> 1.85 parentheticals per sentence**.
+- **Parenthetical pile-up:** a sentence has **≥ 4 parenthetical blocks**
+  (automated Pre-Flight dense-trigger threshold) or **≥ 3 stacked statistical
+  parentheticals** / nested `[...]` inside `(...)` beyond a first acronym/CI
+  definition, or a section averages **> 1.85 parentheticals per sentence**.
 - **Stacked *P*-values:** a sentence carries **≥ 3 *P*-values** or parallel
   replicate statistics that belong in the Supplement.
 - **Overlong stat-heavy sentences:** a body sentence exceeds **60 words** due to
@@ -121,26 +133,41 @@ should trigger ~0% edits.)
    editing so Step 4 has an exact baseline.
 2. **De-densify section by section via surgical edits.** Work through Results
    (and Abstract / Discussion only if parenthetically bloated) one subsection at
-   a time using the Triage Rules. Apply targeted paragraph-level edits
-   (`edit_file`) **only** to paragraphs that hit an absolute density trigger—
-   never overwrite the entire manuscript in a single `write_file` call, which
-   causes accidental drops in untouched clauses and churn on clean sentences.
+   a time using the Triage Rules. Skip inline figure legends, `:::figure` blocks,
+   tables, and Methods unless explicitly requested. Apply targeted
+   paragraph-level edits (`edit_file`) **only** to paragraphs that hit an
+   absolute density trigger—never overwrite the entire manuscript in a single
+   `write_file` call, which causes accidental drops in untouched clauses and
+   churn on clean sentences. Note that expanding ultra-telegraphic slash
+   shorthand into readable prose can temporarily raise whitespace word count on
+   budget-tight drafts; keep at most **one** Supplement pointer per
+   de-densified paragraph and monitor journal whitespace word caps as you go.
    Keep a running list of every lifted sub-number grouped by subsection and
    source experiment/table ID.
-3. **Archive relocated statistics with exact pointers.** Add or update a
-   structured `Supplementary Note` (matching Main Text section order) holding
-   every lifted sub-number with concise labels and source IDs. When updating an
-   existing Supplement on a repeat pass, append to the existing Extended
-   Statistics note—never create a duplicate note or renumber existing
-   Supplementary Notes or Tables. Ensure every de-densified Main Text paragraph
-   cites the **exact** Supplementary Note or Table holding its relocated values
-   (never archive numbers into `Supplementary Note N` while leaving the citing
-   sentence pointing only to `Supplementary Table M`, unless you also add those
-   values to Table M).
+3. **Archive relocated statistics without breaking sequential Note order.**
+   - **Existing section-mapped Supplement (`Supplementary Notes 1..N`):** First
+     check which lifted tokens are **already present** in existing Notes/Tables
+     (often the majority already exist!). Append **only genuinely missing**
+     statistics into the **matching existing Supplementary Note** for that
+     subsection rather than creating an out-of-order catch-all `Supplementary
+     Note N+1` cited in Results §1 (which violates *Nature*-family sequential
+     Note ordering).
+   - **New or flat Supplement:** If no section-mapped Notes exist yet, create
+     one structured `Supplementary Note` (matching Main Text section order) and
+     update any `## Contents` TOC. Never renumber existing Supplementary Notes
+     or Tables, and never use meta-editing headings (`"during editorial
+     de-densification"`).
+   - **Formatting & exact pointers:** Never put Markdown `*italics*` inside
+     backticks (`` `*P* = 0.68` `` renders literal asterisks; write `*P* = 0.68`
+     or `` `P = 0.68` ``). Ensure every de-densified Main Text paragraph cites
+     the **exact** Supplementary Note or Table holding its relocated values
+     (and never add a Note pointer to a paragraph from which zero numbers were
+     relocated).
 4. **Run the programmatic conservation audit (mandatory):**
    Run this skill's bundled [scripts/audit_numbers.py](./scripts/audit_numbers.py):
    ```bash
    python3 <scidedense_dir>/scripts/audit_numbers.py \
+     --show-all \
      --old git:HEAD:path/to/draft.md \
      --new path/to/draft.md \
      --old-supp git:HEAD:path/to/SUPPLEMENTARY.md \

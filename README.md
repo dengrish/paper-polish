@@ -25,17 +25,15 @@ Install both companion skills in your agent environment before using `paper-poli
 - **`sciwrite`** — [labarba/sciwrite](https://github.com/labarba/sciwrite) (CC-BY-4.0, based on Kristin Sainani's *Writing in the Sciences*)
 - **`humanizer`** — [blader/humanizer](https://github.com/blader/humanizer) (MIT)
 
-Scripts require only **Python 3.10+** (standard library only, zero external packages).
+Scripts require only **Python 3.9+** (standard library only, zero external packages).
 
 ## Installation
 
-Copy the folders under `skills/` into your agent's skills directory:
+Install as a plugin or copy the folders under `skills/` into your agent's skills directory:
 
 ### Global (all workspaces)
-- **Antigravity:**
-  ```bash
-  cp -r skills/scidedense skills/paper-polish ~/.gemini/config/skills/
-  ```
+- **Antigravity (plugin):**
+  Install via the Antigravity Plugins Manager, or copy this repository into `~/.gemini/config/plugins/paper-polish/` (standalone skills copy also works in `~/.gemini/config/skills/`).
 - **Claude Code:**
   ```bash
   cp -r skills/scidedense skills/paper-polish ~/.claude/skills/
@@ -84,7 +82,7 @@ python3 skills/scidedense/scripts/audit_numbers.py \
   --old-supp git:HEAD:SUPPLEMENTARY.md \
   --supp SUPPLEMENTARY.md
 
-# Strict zero-drop / zero-mutation lock check (exits 1 on any drop, sign flip, unit swap, or typo)
+# Strict zero-drop / zero-mutation lock check (exits 1 on any drop, Main-Text count drop, sign flip, unit swap, or typo)
 python3 skills/scidedense/scripts/audit_numbers.py \
   --strict-no-add \
   --old pass1_draft.md \
@@ -103,17 +101,17 @@ Both scripts also support `--json` for programmatic consumption.
 ## What the Audit Scripts Check
 
 - **`audit_numbers.py`**
-  - Word counts (body vs. full file, excluding Methods / Figure Legends / Extended Data / References with heading-level tracking), parenthetical counts, and >60-word sentence detection.
-  - Numeric token conservation across Main Text and Supplement, normalizing Unicode/LaTeX scientific notation (`10⁻⁸⁵` == `10^-85` == `10^{-85}` == `1e-85`, `0.0054` == `5.4 × 10⁻³`, extreme exponents like `10⁻⁴⁰⁰`), magnitude/unit suffixes (`302k`, `3.49M`, `10kb`, `200aa`), and leading-dot decimals (`.05`, `-.12`), while ignoring symbol superscripts (`R²`, `χ²`, `σ⁷⁰`), YAML frontmatter, HTML comments, code fences, and URLs/DOIs.
-  - Higher-precision supplement rounding matching (`-0.0089` in Main Text ↔ `-0.00891` in a Supplementary Table, strictly preserving sign and unit) plus `--old-supp` multiset partial occurrence-drop detection to catch silent losses of repeated numerals that survive set-based diffing.
-  - Strict sign and unit-class preservation (`+0.115` ≠ `-0.115`, `5.2%` ≠ `5.2×`, `302k` ≠ `302`) plus `added_or_mutated` detection to catch digit typos and hallucinated numbers.
+  - Word counts (body vs. full file, excluding Methods / Figure Legends / Extended Data / References via anchored H2/H3 heading tracking plus Pandoc `:::figure` divs and inline figure/table legends/footnotes), parenthetical counts, and >60-word sentence detection.
+  - Numeric token conservation across Main Text and Supplement using exact `Decimal` keys (no 6-sig-fig rounding collisions), normalizing Unicode/LaTeX scientific notation (`10⁻⁸⁵` == `10^-85` == `10^{-85}` == `1e-85`, `0.0054` == `5.4 × 10⁻³`, extreme exponents like `10⁻⁴⁰⁰`), SI/magnitude/bio unit suffixes (`302k`, `3.49M`, `10kb`, `10.5mM`, `24.9pp`, `25X`, `200aa`), range en-dashes (`15%–20%`), grid dimensions (`3x3`), and leading-dot decimals (`.05`, `-.12`), while preserving numeric intervals/CIs (`[0, 1]`, `95% CI [12–18]`) and ignoring symbol superscripts (`R²`, `χ²`, `σ⁷⁰`), YAML frontmatter, HTML comments, code fences, and URLs/DOIs.
+  - Higher-precision supplement rounding matching (`-0.0089` in Main Text ↔ `-0.00891` in a Supplementary Table, strictly preserving sign, unit, and ≥2 significant digits) plus `--old-supp` multiset partial occurrence-drop detection (including format-equivalent duplicates like `100.0%` + `100%` → `100%`).
+  - Strict sign and unit-class preservation (`+0.115` ≠ `-0.115`, `5.2%` ≠ `5.2×`, `302k` ≠ `302`) plus `added_or_mutated` and Main-Text count-drop checks under `--strict-no-add`.
 - **`check_integrity.py`**
-  - Pre-flight density & hygiene triage (with `--show-all` and offending trigger line numbers in both pre-flight and post-polish modes) so repeated runs on already-polished drafts converge cleanly without churn.
-  - Citation continuity, sequential first-appearance ordering, `REFERENCES.md` alignment, and exclusion of footnotes (`[^1]`), `[0, 1]` intervals, and defined Markdown reference links (`[label][1]` with `[1]: <url>`) without misparsing bracketed-acronym citations (`[AUC][26]`).
-  - Singular and plural cross-reference tracking (`Fig.`, `Extended Data Fig.`, `Extended Data Table`, `Table`, `Supplementary Fig./Table/Note`, ranges, and Oxford commas) plus target verification in `SUPPLEMENTARY.md`.
-  - Acronym retention (detects definitions accidentally stripped during de-densification as a `BLOCKER`) and used-before-defined checks (ignoring hyphen-joined proper tool names such as `ToolX-MSA`).
-  - Hygiene & markup checks across both unwrapped and hard-wrapped paragraphs: em-dashes, >60-word body sentences, mixed UK/US spelling pairs, high-signal AI tells, and unbalanced `()`, `[]`, `` ` ``, `**`, and `*`.
-  - Separates **new regressions** (`BLOCKER`, exit code `1`) from **pre-existing baseline issues** (`WARNING`).
+  - Pre-flight density & hygiene triage (with `--show-all` and offending trigger line numbers, cleanly distinguishing `PRE-EXISTING BASELINE ISSUES` from post-polish regressions) so repeated runs on already-polished drafts converge cleanly without churn.
+  - Citation continuity (excluding embedded `## References`, inline code, footnotes `[^1]`, `[0, 1]` and CI/IQR intervals, and defined Markdown reference links `[label][1]` while preserving bracketed-acronym citations `[AUC][26]`), sequential first-appearance ordering, and `REFERENCES.md` alignment.
+  - Singular and plural cross-reference tracking (`Fig.`, `Extended Data Fig.`, `Extended Data Table`, `Table`, `S`-prefixed `Table S1`/`Fig. S2`, `Supplementary Fig./Table/Note`, ranges, and Oxford commas) plus range-expanded target verification in `SUPPLEMENTARY.md` (including `Supplementary Fig.` when the Supplement lists figure captions).
+  - Acronym retention (initialisms, syllabic/mixed-case `snATAC`/`SuRE`/`BRCA`, and hyphenated `RNA-seq`/`CRISPR-Cas9`, while rejecting non-defining parentheticals like `(BLAST)`) and used-before-defined checks (excluding inline legends/footnotes and hyphen-joined proper tool names such as `ToolX-MSA`).
+  - Hygiene & markup checks across unwrapped, hard-wrapped, and multi-line blockquote paragraphs: prose em-dashes (excluding Markdown tables and `## References`), >60-word body sentences, mixed UK/US spelling pairs (skipping proper nouns like `National Center` and `eQTL Catalogue`), body-prose AI tells, and unbalanced `()`, `[]`, CommonMark backticks, `**`, and `*` (exempting display/inline math, half-open intervals `[0, 1)`, path globs `/*.py`, and significance/correspondence markers).
+  - Separates **new structural regressions** (dropped citations/cross-refs, out-of-order/unresolved citations, missing Supplement targets, lost acronym definitions, newly unbalanced markup -> `BLOCKER`, exit code `1`) from **pre-existing baseline issues** and **hygiene checks** (`WARNING`).
 
 ## Running Tests
 

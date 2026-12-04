@@ -19,6 +19,8 @@ Usage:
   python3 check_integrity.py --preflight --new draft.md --supp SUPPLEMENTARY.md --refs REFERENCES.md
   python3 check_integrity.py --old git:HEAD:draft.md --new draft.md --supp SUPPLEMENTARY.md --refs REFERENCES.md
 """
+from __future__ import annotations
+
 import argparse
 import json
 import re
@@ -41,42 +43,63 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # Numeric citation groups like [1], [1,2], [3–5], [1, 3-5, 12] (not followed by '(' for md links)
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
-# Cross-references (singular & plural, incl. Extended Data Tables, main Tables, Oxford comma, and wrapped lines)
-XREF_RE = re.compile(
+# Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, Oxford commas, and wrapped lines)
+XREF_PLURAL_RE = re.compile(
     r"\b("
-    r"Extended\s+Data\s+Figs?\.?|Extended\s+Data\s+Figures?"
-    r"|Extended\s+Data\s+Tables?"
-    r"|Supplementary\s+Figs?\.?|Supplementary\s+Figures?"
-    r"|Supplementary\s+Tables?"
-    r"|Supplementary\s+Notes?"
-    r"|Figs?\.?|Figures?"
-    r"|Tables?"
+    r"Extended\s+Data\s+(?:Figs\.|Figures|Tables)"
+    r"|Supplementary\s+(?:Figs\.|Figures|Tables|Notes)"
+    r"|Supp\.?\s*(?:Figs\.|Figures|Tables|Notes)"
+    r"|Figs\.|Figures|Tables"
     r")\s*"
-    r"(\d+[a-z]?(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*\d+[a-z]?)*)"
+    r"(S?\d+[a-z]?(?:\s*(?:[–\-]|,\s*and\b|,|\band\b)\s*S?\d+[a-z]?(?!(?:[%×]|\.\d)))*)"
+)
+XREF_SINGULAR_RE = re.compile(
+    r"\b("
+    r"Extended\s+Data\s+(?:Fig\.|Figure|Table)"
+    r"|Supplementary\s+(?:Fig\.|Figure|Table|Note)"
+    r"|Supp\.?\s*(?:Fig\.|Figure|Table|Note)"
+    r"|Fig\.|Figure|Table"
+    r")\s*"
+    r"(S?\d+[a-z]?(?:\s*[–\-]\s*S?\d+[a-z]?(?!(?:[%×]|\.\d)))?)"
 )
 
 # Acronym definitions inside () or []:
-# Matches (AUC), (AUCs; +0.138), (FDR, 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs), (qPCR 90.1)
+# Matches (AUC), (AUCs; +0.138), (FDR, 5%), (RMSD <= 0.51 A), [LOOCV *R*²], [O/E], (mRNAs), (qPCR 90.1), (SuRE), (RNA-seq)
 MIXED_ACR_DEF_RE = re.compile(
     r"[\(\[]"
     r"("
-    r"[a-z]{1,4}[A-Z][A-Za-z0-9\-]{1,8}s?"
-    r"|[A-Z]{2,8}(?:-[A-Z0-9]{1,5})?(?:ases|s)?"
+    r"[a-z]{1,4}[A-Z][A-Za-z0-9\-]{1,10}s?"
+    r"|[A-Z][a-z]{1,2}[A-Z]{2,5}s?"
+    r"|[A-Z]{2,8}(?:-(?:[A-Z0-9]{1,5}|[a-z]{2,5}|[A-Z][a-z]+\d*))?(?:ases|s)?"
     r"|[A-Z]/[A-Z]"
     r"|[A-Z]{2,5}\d+"
     r")"
     r"(?=[\)\];,]|\s+(?:[≤≥=<>~±\d\*]|versus\b|vs\b))"
 )
 
-PVAL_RE = re.compile(r"\*P\*(?:_[A-Za-z0-9]+)?|\bP(?:_[A-Za-z0-9]+)?\s*[=<>≤≥]")
-
-NON_BODY_SECTIONS = (
-    "methods", "online methods", "star methods",
-    "figure legend", "main figure legend", "extended data",
-    "references", "acknowledg", "author contribution", "competing interest",
-    "data availability", "code availability",
+PVAL_RE = re.compile(
+    r"(?:\*[Pp]\*|\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*[=<>≤≥]"
 )
-BODY_SECTIONS = ("abstract", "summary", "introduction", "results", "discussion", "conclusion", "main")
+
+NON_BODY_HEADING_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+)?"
+    r"(?:"
+    r"(?:online\s+|star\s+|materials\s+and\s+|experimental\s+)?methods\b"
+    r"|(?:main\s+)?figure\s+legends?\b"
+    r"|extended\s+data\b"
+    r"|references\b|bibliography\b"
+    r"|acknowledg(?:e?ments?)?\b"
+    r"|author\s+contributions?\b"
+    r"|competing\s+interests?\b"
+    r"|data\s+availability\b"
+    r"|code\s+availability\b"
+    r"|reporting\s+summary\b"
+    r"|funding\b"
+    r"|ethics\s+statement\b"
+    r")",
+    re.IGNORECASE,
+)
+REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
 
 # UK vs US spelling pairs (checked case-insensitively on plain prose outside backticks)
 UK_US_PAIRS = [
@@ -84,7 +107,6 @@ UK_US_PAIRS = [
     ("defences", "defenses"),
     ("analyse", "analyze"),
     ("analysed", "analyzed"),
-    ("analyses", "analyzes"),
     ("analysing", "analyzing"),
     ("catalogue", "catalog"),
     ("catalogues", "catalogs"),
@@ -102,6 +124,13 @@ UK_US_PAIRS = [
     ("centred", "centered"),
     ("centring", "centering"),
     ("colour", "color"),
+    ("colours", "colors"),
+    ("tumour", "tumor"),
+    ("tumours", "tumors"),
+    ("visualise", "visualize"),
+    ("visualised", "visualized"),
+    ("summarise", "summarize"),
+    ("summarised", "summarized"),
     ("characterise", "characterize"),
     ("characterised", "characterized"),
     ("organise", "organize"),
@@ -109,7 +138,6 @@ UK_US_PAIRS = [
     ("optimise", "optimize"),
     ("optimised", "optimized"),
     ("prioritise", "prioritize"),
-    ("summarised", "summarized"),
     ("normalised", "normalized"),
     ("normalisation", "normalization"),
     ("generalise", "generalize"),
@@ -147,7 +175,7 @@ AI_TELL_PATTERNS = [
     ("staged_opener", re.compile(r"\b(Strikingly|Remarkably|Importantly|Crucially|Notably|Fascinatingly|Intriguingly)\b,")),
     ("not_x_but_y", re.compile(r"\bnot\s+(?:just|only|merely)\b[^.?!]{1,120}\bbut\b", re.IGNORECASE)),
     ("neither_nor_but", re.compile(r"\bneither\b[^.?!]{1,100}\bnor\b[^.?!]{1,100}\bbut\b", re.IGNORECASE)),
-    ("stock_ai_word", re.compile(r"\b(underscores?|showcases?|testament to|tapestry|delves?|pivotal|paramount|operates as|serves as|parsimonious|harmonized|harmonised)\b", re.IGNORECASE)),
+    ("stock_ai_word", re.compile(r"\b(underscores?|showcases?|testament to|tapestry|delves?|pivotal|paramount|operates as|serves as)\b", re.IGNORECASE)),
     ("ai_filler", re.compile(r"\b(highlights? the importance of|sheds? light on|paves? the way|it is worth noting|plays? a (?:crucial|pivotal|key) role)\b", re.IGNORECASE)),
     ("saying_deep", re.compile(r"\b(at its core|the real question is|what really matters|in reality,)\b", re.IGNORECASE)),
 ]
@@ -177,17 +205,63 @@ def strip_yaml_frontmatter(text: str) -> str:
 def strip_non_prose(text: str) -> str:
     t = strip_yaml_frontmatter(text)
     t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
-    t = MD_LINK_RE.sub(" ", t)
+    t = MD_LINK_TEXT_RE.sub(r"\1", t)
     return t
 
 
+def strip_references_section(text: str) -> str:
+    """Mask embedded ## References / ## Bibliography sections with empty lines to preserve 1-based line numbers."""
+    out: list[str] = []
+    skip_level: int | None = None
+    in_code = False
+    for ln in text.splitlines(keepends=True):
+        s = ln.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            out.append("\n" if (skip_level is not None and ln.endswith("\n")) else ("" if skip_level is not None else ln))
+            continue
+        if not in_code:
+            m = re.match(r"^(#{2,3})\s+(.+?)\s*$", ln)
+            if m:
+                lvl = len(m.group(1))
+                sec = m.group(2).strip()
+                if skip_level is not None and lvl <= skip_level:
+                    skip_level = None
+                if skip_level is None and REFERENCES_HEADING_RE.match(sec):
+                    skip_level = lvl
+        if skip_level is not None:
+            out.append("\n" if ln.endswith("\n") else "")
+        else:
+            out.append(ln)
+    return "".join(out)
+
+
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+FENCED_DIV_OPEN_RE = re.compile(r"^:{3,}\s*(?:\{[^}]*\}|[A-Za-z][\w-]*)")
+FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
+INLINE_NON_BODY_PARA_RE = re.compile(
+    r"^(?:"
+    r"!\[|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\b|"
+    r"\*(?:Abbreviations|Note|Notes|Dimensions|†|‡)|"
+    r"(?:Abbreviations|Note|Notes|Correspondence):|"
+    r"\*\*Correspondence:|"
+    r"[†‡]|"
+    r"\*?e-mail:|"
+    r"[¹²³⁴⁵⁶⁷⁸⁹]\S|"
+    r"\*\*[^*\n]+\*\*[¹²³⁴⁵⁶⁷⁸⁹\*]"
+    r")",
+    re.IGNORECASE,
+)
 
 
 def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]:
     """
     Group consecutive prose lines into paragraphs, returning (start_line_1based, joined_text).
     Handles both unwrapped 1-line paragraphs and hard-wrapped (80-column) Markdown cleanly.
+    When `body_only=True`, excludes Methods/Legends/References sections (H2/H3 anchored),
+    Pandoc fenced figure divs (`:::figure ... :::`), inline figure/table legends, table
+    footnotes, and author affiliation/correspondence lines.
     """
     clean = strip_yaml_frontmatter(text)
     paras: list[tuple[int, str]] = []
@@ -195,13 +269,18 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
     start_line = 0
     skip_level: int | None = None
     in_code = False
+    in_fenced_div = False
+    in_blockquote = False
 
     def flush() -> None:
-        nonlocal buf, start_line
+        nonlocal buf, start_line, in_blockquote
         if buf:
-            paras.append((start_line, " ".join(buf)))
+            joined = " ".join(buf)
+            if not (body_only and INLINE_NON_BODY_PARA_RE.match(joined)):
+                paras.append((start_line, joined))
             buf = []
             start_line = 0
+        in_blockquote = False
 
     for idx, ln in enumerate(clean.splitlines(), 1):
         s = ln.strip()
@@ -211,15 +290,24 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
             continue
         if in_code:
             continue
+        if body_only:
+            if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
+                flush()
+                in_fenced_div = True
+                continue
+            if in_fenced_div:
+                if FENCED_DIV_CLOSE_RE.match(s):
+                    in_fenced_div = False
+                continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
             flush()
             if body_only:
                 lvl = len(m.group(1))
-                sec = m.group(2).lower()
+                sec = m.group(2).strip()
                 if skip_level is not None and lvl > skip_level:
                     continue
-                if any(k in sec for k in NON_BODY_SECTIONS):
+                if lvl >= 2 and NON_BODY_HEADING_RE.match(sec):
                     skip_level = lvl
                     continue
                 if skip_level is not None and lvl <= skip_level:
@@ -233,7 +321,19 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[tuple[int, str]]
         if not s or s.startswith("|") or s in ("---", "***", "___"):
             flush()
             continue
-        if LIST_ITEM_RE.match(ln) or s.startswith(">"):
+        if body_only and s.startswith("!["):
+            flush()
+            continue
+        if s.startswith(">"):
+            if not in_blockquote:
+                flush()
+                in_blockquote = True
+                start_line = idx
+            buf.append(re.sub(r"^>\s?", "", s))
+            continue
+        if in_blockquote:
+            flush()
+        if LIST_ITEM_RE.match(ln):
             flush()
             start_line = idx
             buf.append(s)
@@ -254,16 +354,18 @@ def body_lines_with_numbers(text: str) -> list[tuple[int, str]]:
 def split_sentences(line: str) -> list[str]:
     clean = CITE_GROUP_RE.sub("", line)
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Supp|Extended|al|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
         clean,
     )
-    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
+    # Protect `et al.` unless followed by a capitalized new sentence
+    sent_text = re.sub(r"\bal\.(?=\s*(?:\[|\(|\d|,|[a-z]))", "al<DOT>", sent_text)
+    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw = [
         s.strip()
-        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“])", sent_text)
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω]|[a-z]{1,3}[A-Z])", sent_text)
         if s.strip()
     ]
     return [s.replace("<DOT>", ".") for s in raw]
@@ -331,11 +433,12 @@ def compute_density(text: str) -> dict:
 
 
 def parse_citations(text: str) -> list[int]:
-    # Strip Markdown reference-style links `[label][N]` and their `[N]: <url>` definitions
-    # only when `[N]: <url>` is defined in the document; otherwise `[acronym][26]` is a real citation.
-    no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
+    # Strip embedded ## References section, code fences, inline code, and defined Markdown
+    # reference-style links `[label][N]` (keeping `[acronym][26]` as real citations).
+    body_text = strip_references_section(text)
+    no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(body_text))
     defined_ref_links = set(MD_REF_DEF_RE.findall(no_code))
-    clean = strip_non_prose(text)
+    clean = INLINE_CODE_RE.sub(" ", strip_non_prose(body_text))
     if defined_ref_links:
         clean = MD_REF_DEF_RE.sub(" ", clean)
         clean = MD_REF_LINK_RE.sub(
@@ -345,10 +448,13 @@ def parse_citations(text: str) -> list[int]:
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
         grp = m.group(1)
-        # Reject closed numeric intervals like [0, 1] (citations are strictly 1-indexed) or padded brackets
+        # Reject closed numeric intervals like [0, 1], CI/IQR intervals like `95% CI [12–18]`, or padded brackets
         if not grp or grp[0].isspace():
             continue
         if any(int(x) == 0 for x in re.findall(r"\d+", grp)):
+            continue
+        before = clean[max(0, m.start() - 25):m.start()]
+        if re.search(r"\b(?:CI|CIs|IQR|interval|range|in)\s*$", before, re.IGNORECASE) and ("," in grp or "–" in grp or "-" in grp):
             continue
         for part in re.split(r"\s*,\s*", grp.strip()):
             rng = re.split(r"\s*[–\-]\s*", part)
@@ -430,40 +536,64 @@ def canonical_xref_prefix(prefix: str) -> str:
         return "Extended Data Table"
     if low.startswith("extended data"):
         return "Extended Data Fig."
-    if low.startswith("supplementary fig"):
+    if low.startswith("supplementary fig") or re.match(r"^supp\.?\s*fig", low):
         return "Supplementary Fig."
-    if low.startswith("supplementary table"):
+    if low.startswith("supplementary table") or re.match(r"^supp\.?\s*table", low):
         return "Supplementary Table"
-    if low.startswith("supplementary note"):
+    if low.startswith("supplementary note") or re.match(r"^supp\.?\s*note", low):
         return "Supplementary Note"
     if low.startswith("table"):
         return "Table"
     return "Fig."
 
 
+def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
+    def norm_label(pref: str, s_flag: str, num: int) -> str:
+        if s_flag:
+            if pref == "Table":
+                pref = "Supplementary Table"
+            elif pref == "Fig.":
+                pref = "Supplementary Fig."
+            return f"{pref} S{num}"
+        return f"{pref} {num}"
+
+    for part in re.split(r"\s*(?:,\s*and\b|,|\band\b)\s*", nums_spec):
+        part = part.strip()
+        if not part:
+            continue
+        rng = re.split(r"\s*[–\-]\s*", part)
+        if len(rng) == 2:
+            a_m = re.match(r"^(S?)(\d+)", rng[0])
+            b_m = re.match(r"^(S?)(\d+)", rng[1])
+            if a_m and b_m:
+                s_flag = a_m.group(1) or b_m.group(1)
+                a, b = int(a_m.group(2)), int(b_m.group(2))
+                if 0 < a <= b:
+                    if (b - a) <= 50:
+                        for k in range(a, b + 1):
+                            bases.add(norm_label(prefix, s_flag, k))
+                    else:
+                        bases.add(norm_label(prefix, s_flag, a))
+                        bases.add(norm_label(prefix, s_flag, b))
+                    continue
+        num_m = re.match(r"^(S?)(\d+)", part)
+        if num_m:
+            bases.add(norm_label(prefix, num_m.group(1), int(num_m.group(2))))
+
+
 def extract_xref_bases(text: str) -> set[str]:
     """Extract canonical base targets (ignoring YAML/HTML comments/code fences, keeping link labels)."""
     clean = MD_LINK_TEXT_RE.sub(r"\1", CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text)))
     bases: set[str] = set()
-    for m in XREF_RE.finditer(clean):
-        prefix = canonical_xref_prefix(m.group(1))
-        nums_spec = m.group(2)
-        for part in re.split(r"\s*(?:,\s*and\b|,|\band\b)\s*", nums_spec):
-            part = part.strip()
-            if not part:
-                continue
-            rng = re.split(r"\s*[–\-]\s*", part)
-            if len(rng) == 2:
-                a_m, b_m = re.match(r"^(\d+)", rng[0]), re.match(r"^(\d+)", rng[1])
-                if a_m and b_m:
-                    a, b = int(a_m.group(1)), int(b_m.group(1))
-                    if 0 < a <= b and (b - a) <= 20:
-                        for k in range(a, b + 1):
-                            bases.add(f"{prefix} {k}")
-                        continue
-            num_m = re.match(r"^(\d+)", part)
-            if num_m:
-                bases.add(f"{prefix} {int(num_m.group(1))}")
+    # Match plural multi-number specs first, masking them so singular regex doesn't re-match inside them
+    occupied: list[tuple[int, int]] = []
+    for m in XREF_PLURAL_RE.finditer(clean):
+        occupied.append((m.start(), m.end()))
+        _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
+    for m in XREF_SINGULAR_RE.finditer(clean):
+        if any(s <= m.start() < e for s, e in occupied):
+            continue
+        _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
     return bases
 
 
@@ -472,8 +602,17 @@ def find_missing_supp_targets(bases: set[str], supp_text: str) -> list[str]:
         return []
     missing = []
     supp_norm = re.sub(r"\s+", " ", supp_text)
+    supp_bases = extract_xref_bases(supp_text)
+    supp_has_figs = any(b.startswith("Supplementary Fig.") for b in supp_bases)
     for lbl in sorted(bases):
-        if lbl.startswith("Supplementary Table") or lbl.startswith("Supplementary Note"):
+        is_supp_target = (
+            lbl.startswith("Supplementary Table")
+            or lbl.startswith("Supplementary Note")
+            or (supp_has_figs and lbl.startswith("Supplementary Fig."))
+        )
+        if is_supp_target:
+            if lbl in supp_bases:
+                continue
             pat = re.compile(rf"(?m)^#{{1,4}}\s+.*?\b{re.escape(lbl)}\b", re.IGNORECASE)
             word_pat = re.compile(rf"\b{re.escape(lbl)}\b", re.IGNORECASE)
             if not pat.search(supp_text) and not word_pat.search(supp_norm):
@@ -506,30 +645,66 @@ def extract_defined_acronyms(text: str) -> dict[str, int]:
         acr = m.group(1)
         if len(acr) < 2:
             continue
-        # Ensure at least one alphabetic word precedes the '(' or '['
-        prefix = clean[max(0, m.start() - 60):m.start()]
-        if not re.search(r"[A-Za-z]{3,}\s*$", prefix):
+        # Ensure an expansion phrase in the current sentence precedes '(' or '['
+        prefix = re.split(r"[.!?\n]", clean[max(0, m.start() - 80):m.start()])[-1]
+        if not re.search(r"[A-Za-z]{3,}(?:[\s\-]+\d+)?\s*$", prefix):
             continue
-        # For value-bearing parentheticals like "(RMSD <= 0.5)" vs "(Model-A 20 / 25)",
-        # require an ordered initial-letter match in the preceding expansion phrase
-        # (including the final base letter matching one of the last 2 words) so ordinary
-        # parenthetical model/cohort stats aren't misread as acronym definitions.
+        # Require an ordered character match against the preceding expansion phrase so
+        # non-defining parentheticals like "the aligner (BLAST)" or "(RMSD <= 0.5)" are not
+        # misread as acronym definitions, while supporting initialisms, syllabic acronyms
+        # (`snATAC`, `SuRE`, `BRCA`), and hyphenated forms (`RNA-seq`, `CRISPR-Cas9`).
         closer = clean[m.end():m.end() + 1]
+        base = re.sub(r"(?:ases|s)$", "", acr) if len(acr) >= 4 else acr
+        letters = [ch.lower() for ch in base if ch.isalpha()]
+        prev_words = [w.lower() for w in re.findall(r"[A-Za-z]+", prefix)][-8:]
+        if not letters or not prev_words:
+            continue
         if closer not in (")", "]"):
-            base = re.sub(r"(?:ases|s)$", "", acr) if len(acr) >= 4 else acr
-            letters = [ch.lower() for ch in base if ch.isalpha()]
-            prev_words = [w.lower() for w in re.findall(r"[A-Za-z]+", prefix)][-8:]
-            if not letters or not prev_words:
+            # Value-bearing parentheticals: stricter anchor on last 2 words + full ordered match
+            if not any(letters[-1] in w for w in prev_words[-2:]):
                 continue
-            # Final acronym letter must appear in the last 2 words (initial or strong stem)
-            if not any(w.startswith(letters[-1]) for w in prev_words[-2:]):
+            matched = False
+            for start_wi, sw in enumerate(prev_words):
+                if not sw.startswith(letters[0]):
+                    continue
+                li = 1
+                used_words = {start_wi}
+                wi = start_wi
+                ci = 1
+                while li < len(letters) and wi < len(prev_words):
+                    w = prev_words[wi]
+                    pos = w.find(letters[li], ci)
+                    if pos != -1:
+                        used_words.add(wi)
+                        li += 1
+                        ci = pos + 1
+                    else:
+                        wi += 1
+                        ci = 0
+                if li == len(letters) and (
+                    len(used_words) >= min(len(letters), 2)
+                    or base.lower() in prev_words[-2:]
+                ):
+                    matched = True
+                    break
+            if not matched:
                 continue
-            # At least 2 acronym letters (or all if len==1) must match initials in order
+        else:
+            # Plain `(ACR)`: allow broad scientific abbreviations (incl. Greek/non-exact like `Treg`, `cDC2`, `pDC`)
+            # while rejecting obvious non-defining mentions like "the aligner (BLAST)" where the phrase shares
+            # neither an initial anchor nor >=2 ordered acronym letters.
+            first_upper = next((ch.lower() for ch in base if ch.isupper()), letters[0])
+            has_initial = any(w.startswith(letters[0]) or w.startswith(first_upper) for w in prev_words)
+            joined_prev = " ".join(prev_words)
             li = 0
-            for w in prev_words:
-                if li < len(letters) and w[0] == letters[li]:
-                    li += 1
-            if li < min(len(letters), 2):
+            pos = 0
+            while li < len(letters):
+                nxt = joined_prev.find(letters[li], pos)
+                if nxt == -1:
+                    break
+                li += 1
+                pos = nxt + 1
+            if not has_initial or li < min(len(letters), 2):
                 continue
         defs.setdefault(acr, m.start())
     return defs
@@ -546,11 +721,32 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
     """Flag acronyms used bare in prose earlier than their earliest parenthetical definition."""
     clean = strip_non_prose(text)
     masked_lines = []
+    in_fenced_div = False
+    in_inline_non_body = False
     for ln in clean.splitlines(keepends=True):
-        if ln.lstrip().startswith("#") or ln.lstrip().startswith("|"):
+        s = ln.strip()
+        if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
+            in_fenced_div = True
+            in_inline_non_body = False
             masked_lines.append(" " * len(ln))
-        else:
-            masked_lines.append(INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), ln))
+            continue
+        if in_fenced_div:
+            if FENCED_DIV_CLOSE_RE.match(s):
+                in_fenced_div = False
+            masked_lines.append(" " * len(ln))
+            continue
+        if not s or ln.lstrip().startswith("#") or ln.lstrip().startswith("|"):
+            in_inline_non_body = False
+            masked_lines.append(" " * len(ln) if (ln.lstrip().startswith("#") or ln.lstrip().startswith("|")) else ln)
+            continue
+        if INLINE_NON_BODY_PARA_RE.match(s):
+            in_inline_non_body = True
+            masked_lines.append(" " * len(ln))
+            continue
+        if in_inline_non_body:
+            masked_lines.append(" " * len(ln))
+            continue
+        masked_lines.append(INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), ln))
     masked = "".join(masked_lines)
 
     skip_short = {
@@ -571,8 +767,7 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
             if m.start() + 5 < def_pos:
                 first_line = clean[:m.start()].count("\n") + 1
                 def_line = clean[:def_pos].count("\n") + 1
-                if first_line < def_line:
-                    issues.append({"acronym": acr, "first_used_line": first_line, "defined_line": def_line})
+                issues.append({"acronym": acr, "first_used_line": first_line, "defined_line": def_line})
             break
     return issues
 
@@ -603,6 +798,44 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
     }
 
 
+def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
+    """Strip CommonMark inline code spans (supporting multi-backtick spans like ``foo ` bar``); returns (stripped, has_unclosed)."""
+    out: list[str] = []
+    i = 0
+    n = len(para)
+    unclosed = False
+    while i < n:
+        if para[i] == "`":
+            j = i
+            while j < n and para[j] == "`":
+                j += 1
+            ticks = para[i:j]
+            k = j
+            found = -1
+            while k < n:
+                if para[k] == "`":
+                    k2 = k
+                    while k2 < n and para[k2] == "`":
+                        k2 += 1
+                    if (k2 - k) == len(ticks):
+                        found = k2
+                        break
+                    k = k2
+                else:
+                    k += 1
+            if found != -1:
+                out.append(" ")
+                i = found
+            else:
+                unclosed = True
+                out.append(ticks)
+                i = j
+        else:
+            out.append(para[i])
+            i += 1
+    return "".join(out), unclosed
+
+
 def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, str]]]:
     """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph."""
     unbalanced: list[tuple[dict, tuple[str, str]]] = []
@@ -612,21 +845,48 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
         def add_issue(issue: str) -> None:
             unbalanced.append(({"line": line_no, "issue": issue}, (issue, fp_prefix)))
 
-        if para.count("`") % 2 != 0:
+        no_code, bad_ticks = _strip_commonmark_code_spans(para)
+        if bad_ticks:
             add_issue("odd_backticks")
-        # Strip inline code and complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
-        clean_p = MD_LINK_RE.sub(" ", INLINE_CODE_RE.sub("", para))
-        if clean_p.count("(") != clean_p.count(")"):
-            add_issue(f"unbalanced_parens ({clean_p.count('(')} vs {clean_p.count(')')})")
-        if clean_p.count("[") != clean_p.count("]"):
-            add_issue(f"unbalanced_brackets ({clean_p.count('[')} vs {clean_p.count(']')})")
-        # Strip display math `$$...$$` and inline `$...$` before checking asterisks
-        no_math = re.sub(r"\$\$[\s\S]+?\$\$", "", clean_p)
-        no_math = re.sub(r"\$[^$\n]+\$", "", no_math)
+        # Strip complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
+        clean_p = MD_LINK_RE.sub(" ", no_code)
+        # Strip display math `$$...$$` and inline `$...$` BEFORE checking parens/brackets/asterisks
+        no_math = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean_p)
+        no_math = re.sub(r"\$[^$\n]+\$", " ", no_math)
+        # Exempt mathematical half-open numeric intervals like `[0, 1)` and `(0, 1]`
+        # strictly on numeric endpoints so nested CIs like `(+18.4 pp [+13.5, +23.4])` stay untouched
+        _ep = r"[-+−]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|∞|inf)"
+        no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
+        no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
+        if no_intervals.count("(") != no_intervals.count(")"):
+            add_issue(f"unbalanced_parens ({no_intervals.count('(')} vs {no_intervals.count(')')})")
+        if no_intervals.count("[") != no_intervals.count("]"):
+            add_issue(f"unbalanced_brackets ({no_intervals.count('[')} vs {no_intervals.count(']')})")
         no_bullet = re.sub(r"^\s*\*\s+", "", no_math)
         no_esc = no_bullet.replace(r"\*", "")
         # Strip standalone statistical significance markers like `(*, P < 0.05; **, ...; ***, ...)`
+        # and literal filesystem/glob wildcards like `scripts/foo/*.py` or `dir/*/` (without touching `1/*k*`)
         no_sig = re.sub(r"(?<=[\(\s,;])\*{1,3}(?=[\)\s,;:])", "", no_esc)
+        no_sig = re.sub(r"(?<=/)\*(?=\.[A-Za-z0-9]+|/|\s|$)|(?<=\s)\*(?=/)", "", no_sig)
+        # Exempt correspondence/significance trailing stars: `Jones²*`, `0.42*`, `P < 0.01**`, `0.001***`
+        # (careful not to strip closing bold `**` in `**Method 3.0**`)
+        no_sig = re.sub(r"(?<=[¹²³⁴⁵⁶⁷⁸⁹%])\*{1,3}(?=[\s,.;:)\]]|$)", "", no_sig)
+        no_sig = re.sub(r"(?<!\*)\b\d+(?:\.\d+)?(?:\*(?!\*)|\*{3}(?!\*))(?=[\s,.;:)\]]|$)", "0", no_sig)
+        no_sig = re.sub(r"(?<=[<≤=]\s)\d+(?:\.\d+)?\*\*(?=[\s,.;:)\]]|$)", "0", no_sig)
+        # Exempt optimal-variable `x*` only when an even number of italic `*` precede it (so `*J. R. Stat. Soc. B*` stays balanced)
+        def _strip_optimal_star(text_s: str) -> str:
+            out_parts: list[str] = []
+            last = 0
+            for m in re.finditer(r"(?<![\w*])([A-Za-z])\*(?=[\s,.;:)\]]|$)", text_s):
+                prefix_so_far = "".join(out_parts) + text_s[last:m.start()]
+                prior_italics = sum(len(r.group(0)) % 2 for r in re.finditer(r"\*+", prefix_so_far))
+                if prior_italics % 2 == 0:
+                    out_parts.append(text_s[last:m.start()])
+                    out_parts.append(m.group(1))
+                    last = m.end()
+            out_parts.append(text_s[last:])
+            return "".join(out_parts)
+        no_sig = _strip_optimal_star(no_sig)
         # Decompose every asterisk run of length k into `k // 2` bold markers and `k % 2` italic markers
         # so valid nested `**bold *italic***` and `***bold italic***` balance cleanly.
         runs = [len(m.group(0)) for m in re.finditer(r"\*+", no_sig)]
@@ -645,28 +905,32 @@ def find_unbalanced_markup(text: str) -> list[dict]:
 
 
 def count_prose_spelling(word: str, prose: str) -> int:
-    """Count word occurrences while skipping Title-Case proper nouns (e.g. `National Center`)."""
+    """Count word occurrences while skipping Title-Case proper nouns (e.g. `National Center`, `eQTL Catalogue`, `Center for Genomics`)."""
     count = 0
     for m in re.finditer(rf"\b{word}\b", prose, re.IGNORECASE):
         tok = m.group(0)
         if tok[0].isupper():
             before = prose[max(0, m.start() - 40):m.start()]
-            if re.search(r"\b[A-Z][A-Za-z0-9\-]+[ \t]+$", before):
+            after = prose[m.end():m.end() + 12]
+            if re.search(r"\b(?:[A-Z]|[a-z]{1,3}[A-Z])[A-Za-z0-9\-]*[ \t]+$", before):
+                continue
+            if re.match(r"[ \t]+(?:of|for)\b", after):
                 continue
         count += 1
     return count
 
 
 def count_em_dashes_prose(text: str) -> tuple[int, list[int]]:
-    clean = strip_yaml_frontmatter(text)
+    clean = strip_references_section(strip_yaml_frontmatter(text))
     total = 0
     lines = []
     in_code = False
     for i, ln in enumerate(clean.splitlines(), 1):
-        if ln.lstrip().startswith("```"):
+        s = ln.lstrip()
+        if s.startswith("```"):
             in_code = not in_code
             continue
-        if in_code:
+        if in_code or s.startswith("|"):
             continue
         c = INLINE_CODE_RE.sub("", ln).count("—")
         if c:
@@ -681,7 +945,7 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
 
     density = compute_density(new_text)
 
-    prose_only = INLINE_CODE_RE.sub(" ", strip_non_prose(new_text))
+    prose_only = INLINE_CODE_RE.sub(" ", strip_non_prose(strip_references_section(new_text)))
     mixed_spelling = []
     for uk, us in UK_US_PAIRS:
         n_uk = count_prose_spelling(uk, prose_only)
@@ -698,8 +962,8 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
             continue
         if not in_code and ln.strip() in ("---", "***", "___"):
             ai_hits.append({"line": i, "kind": "horizontal_rule", "match": ln.strip()})
-    # 2. Phrase-level AI tells across joined paragraphs (catches wrapped patterns)
-    for line_no, para in iter_paragraphs(new_text, body_only=False):
+    # 2. Phrase-level AI tells across joined body paragraphs (catches wrapped patterns without flagging Methods/Legends/Refs)
+    for line_no, para in iter_paragraphs(new_text, body_only=True):
         clean_p = INLINE_CODE_RE.sub(" ", MD_LINK_RE.sub(" ", para))
         for kind, pat in AI_TELL_PATTERNS:
             for m in pat.finditer(clean_p):
@@ -742,12 +1006,12 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
     if needs_full_p1:
         supp_note = "" if has_supp else " — create companion SUPPLEMENTARY.md (or SKIP only if standalone)"
         p1 = f"FULL (mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent, {n_trig} dense sentences{supp_note})"
-    elif not has_supp:
-        p1 = f"SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent; no supplement)"
     elif n_trig > 0:
-        p1 = f"TARGETED_OR_SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent; inspect only {n_trig} dense sentence(s) if Rule-2 bloat exists)"
+        supp_note = "" if has_supp else "; no supplement"
+        p1 = f"TARGETED_OR_SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent; inspect only {n_trig} dense sentence(s) if Rule-2 bloat exists{supp_note})"
     else:
-        p1 = f"SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent, 0 triggers)"
+        supp_note = "" if has_supp else "; no supplement"
+        p1 = f"SKIP (already lean: mean {d['mean_sentence_words']}w, {d['parens_per_sentence']} parens/sent, 0 triggers{supp_note})"
 
     if d["mean_sentence_words"] > 36.0 or n_gt60 >= 3 or len(hyg["mixed_uk_us_spelling"]) > 0:
         p2 = "FULL (clarity, >60w sentences, or spelling consistency defects detected)"
@@ -803,20 +1067,19 @@ def main() -> int:
     if cites["out_of_order_first_appearance"]:
         old_ooo_cited = set(cites["old_out_of_order_cited"])
         new_ooo_only = [x for x in cites["out_of_order_first_appearance"] if x["cited"] not in old_ooo_cited]
-        if not args.preflight and not new_ooo_only:
+        if args.preflight or not new_ooo_only:
             ooo_slice = cites["out_of_order_first_appearance"] if args.show_all else cites["out_of_order_first_appearance"][:5]
             preexisting.append(f"Out-of-order first-appearance citations (pre-existing): {ooo_slice}")
         else:
-            items = new_ooo_only if (not args.preflight and new_ooo_only) else cites["out_of_order_first_appearance"]
-            ooo_slice = items if args.show_all else items[:5]
+            ooo_slice = new_ooo_only if args.show_all else new_ooo_only[:5]
             blockers.append(f"Out-of-order first-appearance citations: {ooo_slice}")
 
     if cites["unresolved_cites"]:
         new_unres = sorted(set(cites["unresolved_cites"]) - set(cites["old_unresolved_cites"]))
-        if not args.preflight and not new_unres:
+        if args.preflight or not new_unres:
             preexisting.append(f"Unresolved citation numbers (pre-existing): {cites['unresolved_cites']}")
         else:
-            blockers.append(f"Unresolved citation numbers not in REFERENCES: {new_unres or cites['unresolved_cites']}")
+            blockers.append(f"Unresolved citation numbers not in REFERENCES: {new_unres}")
 
     if cites["uncited_refs"]:
         warnings.append(f"Uncited entries in REFERENCES: {cites['uncited_refs']}")
@@ -826,17 +1089,17 @@ def main() -> int:
 
     if xrefs["missing_supp_targets"]:
         newly_missing = sorted(set(xrefs["missing_supp_targets"]) - set(xrefs["old_missing_supp_targets"]))
-        if not args.preflight and not newly_missing:
+        if args.preflight or not newly_missing:
             preexisting.append(f"Cited Supplementary targets missing from --supp (pre-existing): {xrefs['missing_supp_targets']}")
         else:
-            blockers.append(f"Cited Supplementary targets missing from --supp: {newly_missing or xrefs['missing_supp_targets']}")
+            blockers.append(f"Cited Supplementary targets missing from --supp: {newly_missing}")
 
     if hyg["markup_unbalanced"]:
         newly_unbal = hyg["new_markup_unbalanced"]
-        if not args.preflight and not newly_unbal:
+        if args.preflight or not newly_unbal:
             preexisting.append(f"Unbalanced markdown/parens/brackets (pre-existing): {hyg['markup_unbalanced']}")
         else:
-            blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal or hyg['markup_unbalanced']}")
+            blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal}")
 
     if acros["lost_definitions_still_used"]:
         # Deterministic Pass-1 regression: promote to BLOCKER in audit mode

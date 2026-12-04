@@ -48,7 +48,10 @@ small experimental update) never degrades an already-clean manuscript:
    em-dash, AI tell, >60-word body sentence, broken citation/acronym).
 2. **Zero lateral rewrites (no synonym churn).** Never paraphrase an
    already-clean sentence into an equivalent variant (`showed` -> `demonstrated`,
-   reordering a clear clause) just to generate a diff.
+   `hit` -> `achieved`/`reached`, `beat` -> `outperformed`, `vs` -> `versus`,
+   reordering a clear clause, or shifting tense mid-Discussion) just to generate
+   a diff. Lateral churn adds noise and unnecessarily breaks workspace verifier
+   anchors.
 3. **Absolute thresholds, never forced trim quotas.** In Pass 1, never relocate
    Rule-1 Keep numbers (headline effect size, primary *P*/CI, anchor
    denominator, direct contrast pair, null/falsification count) just to shrink
@@ -57,14 +60,48 @@ small experimental update) never degrades an already-clean manuscript:
    manuscript, skipping Pass 1, making 0–5 surgical fixes in Passes 2–3, and
    passing Pass 4 is the intended fixed point.
 5. **Incremental scope when updating a polished draft.** If only specific
-   paragraphs/sections were added or revised since the last polish, restrict
-   Passes 1–3 prose edits to those updated sections while still running
+   paragraphs/sections were added or revised since the last polish, override a
+   whole-document Pre-Flight `SKIP` for those updated paragraphs: restrict
+   Passes 1–3 prose edits to the updated sections while still running
    whole-document consistency checks (`sciwrite` Passes 4–5 and Pass 4 Layer A).
-6. **Surgical paragraph-level edits only.** Across Passes 1–3, apply targeted
-   paragraph-level edits (`edit_file`) strictly to paragraphs with named
-   defects—never overwrite the entire manuscript with a full-file `write_file`
-   call, which introduces silent drops, scope slips, and churn on clean
-   paragraphs.
+6. **Surgical paragraph-level edits only (Main Text prose scope).** Across
+   Passes 1–3, target Main Text body prose (`Abstract`, `Introduction`,
+   `Results`, `Discussion`) and leave `Methods`, `Figure Legends`, `Tables`,
+   and `References` untouched unless the user explicitly asks to edit them or a
+   concrete factual/typo/acronym fix is needed. Apply targeted paragraph-level
+   edits (`edit_file`) strictly to paragraphs with named defects—never
+   overwrite the entire manuscript with a full-file `write_file` call
+   (overriding `humanizer` File mode's whole-file write).
+7. **Cross-skill overrides for scientific journal register.** When companion
+   skill rules conflict, these overrides govern all passes:
+   - **Dashes:** Use **zero em dashes (`—`)** across all passes (overriding
+     `sciwrite` Pass 3's dash suggestion), while **preserving scientific en
+     dashes (`–`)** for numeric ranges, intervals, and equal compound modifiers
+     (e.g. `1–150 bp`, `chr7–9`, `cis–trans`; overriding `humanizer` §8's
+     en-dash ban).
+   - **Statistical & technical vocabulary:** Keep `associated with`,
+     `linked to`, and `correlated with` for non-causal statistical relationships
+     (overriding `humanizer` §14), and preserve technical uses of `align with`,
+     `landscape`, `enhance`, `features`, `represents`, `maintains`, and
+     `refers to` (overriding `humanizer` §12/§18 when domain-standard).
+   - **No invented details or formatting churn:** Never add unverified details
+     (overriding `humanizer` Step 2); preserve functional scientific bold
+     (`**Figure 1.**`, bold lead-ins, vector symbols) and acronym expansions
+     (overriding `humanizer` §19); and keep the author's existing heading
+     casing and quotation-mark style (overriding `humanizer` §20–21).
+   - **Abstract number lock & venue rules:** Perform any Abstract number
+     relocations in **Pass 1**; treat `sciwrite` Pass 6 Step 5 (cutting
+     Abstract numbers) as advisory during Pass 2 so Pass 2 never breaks the
+     `--strict-no-add` lock. Preserve target-journal Abstract constraints (such
+     as strict word caps or *Nature Genetics* zero-acronym Abstracts) across
+     Passes 1–3.
+8. **Large-file context hygiene.** On large manuscripts (`>60 KB`) or long
+   Supplements, read only the target body sections (`Abstract` through
+   `Discussion`, skipping inline figure legends, tables, Methods, and
+   References) in section-sized chunks, and read only the targeted section or
+   tail of the Supplement—do **not** dump entire `>80 KB` manuscripts and
+   Supplements into context at once (overriding `humanizer` File mode's
+   whole-file read when files are large).
 
 ## Inputs & Automatic Companion Discovery
 
@@ -82,8 +119,13 @@ files:
 - **References file** (case-insensitive): `REFERENCES*.md`, `refs*.md`,
   `bibliography*.md` (if present).
 - **Local verification / provenance helpers** (if present in `<draft_dir>` or a
-  sibling `src/` folder): e.g. `numbers.json`, `FIGURE_SPEC.md`, or
-  `verify_draft.py`.
+  sibling `src/` / `scripts/` folder): e.g. `numbers.json`, `FIGURE_SPEC.md`,
+  or `verify_*.py`. When a local verifier script enforces sequential
+  Supplementary Note numbering or verbatim prose-anchor regexes, inspect its
+  constraints **before Pass 1**: prefer appending missing relocated statistics
+  into matching existing Supplementary Notes (preserving Note sequence) and
+  include a post-Pass-4 verifier sync check (or flag which anchors will need
+  updating after polishing).
 - **Optional user-supplied inputs:** target journal / word budget (e.g. *Nature*
   ~3,500–4,500w Main Text, ≤250w Abstract) or incremental scope (specific
   recently edited sections).
@@ -100,10 +142,10 @@ creating `<draft_dir>/SUPPLEMENTARY.md`.
   `/tmp/paper_polish.a1B2c3`—into all later commands):
   ```bash
   PP_TMP=$(mktemp -d /tmp/paper_polish.XXXXXX)
-  cp <draft_path> "$PP_TMP/baseline_draft.md"
+  cp "<draft_path>" "$PP_TMP/baseline_draft.md"
   mkdir -p "$PP_TMP/baseline_supp"
-  # Copy every discovered supplementary file (if any) preserving basename:
-  # cp <supp_path_1> <supp_path_2> "$PP_TMP/baseline_supp/"
+  # Copy every discovered supplementary file (if any) preserving relative path or unique name:
+  # cp "<supp_path_1>" "$PP_TMP/baseline_supp/supp_1.md"
   echo "RUN_TMP=$PP_TMP"
   ```
   If no companion Supplement exists yet and Step 0 recommends `FULL` Pass 1,
@@ -114,17 +156,20 @@ creating `<draft_dir>/SUPPLEMENTARY.md`.
 ## Sequential Procedure
 
 ### Step 0 — Pre-Flight Readiness Triage
-Run this skill's bundled [scripts/check_integrity.py](./scripts/check_integrity.py)
+For Markdown drafts, run this skill's bundled [scripts/check_integrity.py](./scripts/check_integrity.py)
 before reading or editing any prose (add `--show-all` to list every dense
-trigger sentence without truncation):
+trigger sentence without truncation; for `.tex` files, skip the Markdown-only
+scripts and triage density manually):
 ```bash
 python3 <paper_polish_dir>/scripts/check_integrity.py \
   --preflight \
   --show-all \
-  --new <draft_path> \
-  [--supp <supp_path>] \
-  [--refs <refs_path>]
+  --new "<draft_path>" \
+  [--supp "<supp_path>"] \
+  [--refs "<refs_path>"]
 ```
+*(Note: when Pass 1 is skipped, `<scidedense_dir>` resolves to the sibling skill
+folder `../scidedense` next to `<paper_polish_dir>`.)*
 Use its `Recommended Pass Scope` output (`FULL` vs `TARGETED`/`SURGICAL` vs
 `SKIP`) to set each pass's mode below. If every pass reports `SKIP` or
 `SURGICAL` with zero defects found, do **not** manufacture edits—just run any
@@ -175,15 +220,20 @@ needed surgical fixes and verify with Pass 4.
    report).
 
 ### Pass 3 — Natural Voice & AI-Tell Removal (`humanizer`)
-1. If Pre-Flight found `0` em-dashes and `0` AI tells AND Passes 1–2 made zero
-   edits, **skip Pass 3** (nothing new could have entered).
-2. Otherwise, read the installed `humanizer` skill (`SKILL.md`) and run it in
-   **File mode** (in `SURGICAL` mode, review only flagged lines and paragraphs
-   touched by Passes 1–2 or newly added since the last polish).
-3. Keep every scientific claim, number, citation, field term of art, and
-   spelling convention intact; maintain formal scientific journal register (no
-   conversational contractions, rhetorical questions, or informal asides); zero
-   lateral rewrites of clean prose.
+1. On a **repeat run** of an already-polished draft where Pre-Flight found `0`
+   em-dashes and `0` AI tells AND Passes 1–2 made zero edits, **skip Pass 3**
+   (nothing new could have entered). On a **first polish pass**, still run a
+   targeted `humanizer` check even if regex AI-tell hits are `0`, because
+   structural tells (forced triads, shallow `-ing` phrases, one-line closers)
+   are not regex-detectable.
+2. Read the installed `humanizer` skill (`SKILL.md`) and apply its voice review
+   with surgical `edit_file` edits subject to Rule 7 overrides (in `SURGICAL`
+   mode, review only flagged lines and paragraphs touched by Passes 1–2 or
+   newly added since the last polish).
+3. Keep every scientific claim, number, citation, field term of art, en dash,
+   and spelling convention intact; maintain formal scientific journal register
+   (no conversational contractions, rhetorical questions, or informal asides);
+   zero lateral rewrites of clean prose.
 
 ### Pass 4 — Adversarial Integrity, Fidelity & Anti-Churn Review (Mandatory)
 
@@ -211,10 +261,11 @@ Run the relevant checks below (plus any workspace-local verifier such as
    added token matches an explicitly logged `sciwrite` Pass 5 source-data
    correction verified against raw data/JSON; any other discrepancy is a
    `BLOCKER`. *(Note: after a Pass 4 Fix/Revert iteration that legitimately
-   restores over-trimmed baseline numbers into Main Text, run `--strict-no-add`
-   against `<run_tmp>/baseline_draft.md` with `--supp <supp_path>` instead of
-   `pass1_draft.md`, so restored baseline numbers pass while invented or mutated
-   numbers still fail.)*
+   restores over-trimmed baseline numbers into Main Text, sync those restored
+   hunks into `<run_tmp>/pass1_draft.md` before re-running `--strict-no-add`
+   without `--supp`, rather than adding `--supp` to the lock check—so
+   accidental drops of Main Text numbers that also exist in the Supplement
+   still fail.)*
 3. **Structural, citation, cross-reference, acronym & hygiene audit**
    ([scripts/check_integrity.py](./scripts/check_integrity.py)):
    ```bash
@@ -233,26 +284,26 @@ diff audit only if subagent tools are unavailable).
 
 - **How to hand off the diff cleanly (especially for unwrapped Markdown
   paragraphs):**
-  1. First check whether `<run_tmp>/baseline_draft.md` (and any baseline
-     supplementary files) match git `HEAD` byte-for-byte (`diff -q`). When they
-     do, instruct the `research` subagent to inspect
-     `git diff --word-diff=plain HEAD -- <draft_path> [<supp_paths>]` directly
-     inside the workspace—word-level diffs make single-clause edits inside long
-     paragraphs immediately readable without bloating the prompt.
-  2. When the baseline differs from git `HEAD` (e.g. polishing an uncommitted
-     edit), generate word-level diffs yourself via
-     `git diff --no-index --word-diff=plain <run_tmp>/baseline_draft.md <draft_path> || true`
-     (and likewise for modified supplementary files—using `/dev/null` for a
-     newly created Supplement) and **paste the word-level diff + Layer A outputs
-     inline into the subagent prompt** (splitting by top-level section if the
-     diff exceeds ~40 KB), because `research` runs in a workspace sandbox and
-     may not have read access to `/tmp`.
+  1. **Always generate the word-level diff yourself** (do not assume a
+     read-only `research` subagent has shell/git access or read access to
+     `/tmp`):
+     ```bash
+     git diff --no-index --word-diff=plain "<run_tmp>/baseline_draft.md" "<draft_path>" || true
+     ```
+     and likewise for each modified supplementary file (using `/dev/null` for a
+     newly created Supplement).
+  2. Paste the word-level diff + Layer A outputs inline into the reviewer
+     prompt when `<= 40 KB`. If the diff exceeds ~40 KB, split the review by
+     top-level section (e.g. Intro + Results §1–3, Results §4–6 + Discussion +
+     SI) or invoke a fresh read-only reviewer that can read staged diff files
+     directly.
   3. Always pass the workspace paths to `<draft_path>`, `<supp_path>`,
      `<refs_path>`, and any discovered provenance/spec companions (e.g.
      `numbers.json`, `FIGURE_SPEC.md`) so the reviewer can cross-check entity
      bindings, row-level statistics, and panel alignment directly.
-  4. Include any `partial_count_drops` reported by `audit_numbers.py` in the
-     Layer A summary so the reviewer verifies none is a silent data loss.
+  4. Include any `partial_count_drops` and `archived_in_supp_rounded` matches
+     reported by `audit_numbers.py` in the Layer A summary so the reviewer
+     verifies none is a silent data loss.
 
 Instruct the reviewer to assume Passes 1–3 introduced subtle defects or
 unnecessary churn and audit every changed paragraph against this 7-point
@@ -260,15 +311,21 @@ checklist:
 1. **Claim-strength & epistemic fidelity:** Did any hedged or associative claim
    silently strengthen (`associated with` -> `drives`, `trended` -> `rose`,
    `suggests` -> `proves`), weaken, or drop its scope/caveat?
-2. **Number-to-entity & sign binding:** Is every number still attached to the
-   exact same cohort, comparison direction, sign (`+`/`-`), unit, and test after
+2. **Number-to-entity, threshold, comparator & sign binding:** Is every number,
+   95% CI, threshold (`±25%` vs `±10%`), and *P*-value still attached to the
+   exact same cohort, estimator, comparator, sign (`+`/`−`, no double negatives
+   like `fell by −24.9 pp` or false `"inverted both"`), unit, and test after
    sentence splits or merges?
 3. **Non-numeric controls, caveats & mechanisms:** Did any Reviewer #2 negative
-   control, dataset qualifier, exclusion criterion, limitation, or mechanism
-   disappear?
+   control, non-significance flag (`NS`), dataset-overlap disclosure,
+   exclusion criterion, limitation, protocol provenance tag (`fold-0`,
+   `continuous` vs `stratified`), or mechanism disappear?
 4. **Relocation accuracy:** Does every statistic archived in `<supp_path>`
-   accurately match its original baseline value, label, and source, and does
-   every de-densified paragraph point to the right Note/Table?
+   accurately match its original baseline value, metric, sign, label, and
+   source (with zero contradictions against pre-existing Supplementary Notes),
+   does every de-densified paragraph point to the right Note/Table, and are
+   there zero spurious citations to untouched Notes or literal `*` inside
+   backticks?
 5. **Domain terminology precision:** Did `/humanizer` flatten or distort any
    technical term of art, gene/protein symbol, or methodological label?
 6. **Cross-pass regressions & flow:** Did Passes 2–3 re-introduce em-dashes, AI

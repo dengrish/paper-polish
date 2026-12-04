@@ -189,6 +189,89 @@ class TestAuditNumbers(unittest.TestCase):
         self.assertEqual(an.find_higher_precision_supp_match("-0.023", idx), "-0.0232")
         self.assertEqual(an.find_higher_precision_supp_match("1.05e-305", idx), "1.054e-305")
 
+    def test_dash_ranges_si_units_grids_and_decimal_truncation(self):
+        # H2: range en-dashes and prose em-dashes must not fabricate negative numbers
+        s_dash = "Values ranged from 15%–20% (1.5×–3.0×) across cohorts (n = 10)—50% improved, offset (–0.05)."
+        got_dash = set(an.extract_numbers_with_context(s_dash).keys())
+        self.assertEqual(got_dash, {"15%", "20%", "1.5x", "3.0x", "10", "50%", "-0.05"})
+
+        # H3: SI/domain units, 10^x%, grid dims, and no decimal truncation on unknown units
+        s_units = (
+            "Buffer: 10mM Tris, 10.5mM NaCl, 50mg, -0.5mg, 200ms, 0.5s, 5h, 300K, 50GB, 10MB, "
+            "25X coverage, 24.9pp gain, 1.5e-5mM, P < 10^-5%, 3x3 grid, 3.5x3.5 box, 10×10 panel, "
+            "unknown 10.5foo, and sentence end 10."
+        )
+        got_units = set(an.extract_numbers_with_context(s_units).keys())
+        self.assertEqual(
+            got_units,
+            {
+                "10mM", "10.5mM", "50mg", "-0.5mg", "200ms", "0.5s", "5h", "300K",
+                "50GB", "10MB", "25x", "24.9pp", "1.5e-5mM", "1e-5%", "3", "3.5", "10",
+            },
+        )
+
+    def test_intervals_exact_decimal_keys_format_equiv_drops_and_strict_counts(self):
+        # H5.1: numeric intervals and CIs must NOT be stripped as citations
+        s_ci = "Scores lie in [0, 1] with 95% CI [12–18]. Median 45 [32, 58] (IQR [10; 25]) [1, 2]."
+        got_ci = set(an.extract_numbers_with_context(s_ci).keys())
+        self.assertEqual(got_ci, {"0", "1", "95%", "12", "18", "45", "32", "58", "10", "25"})
+
+        # H5.3: 7th+ sig-fig precision preserved (no :.6g collision) and extreme exponents normalize cleanly
+        self.assertNotEqual(an.relaxed_key("1,000,001"), an.relaxed_key("1,000,004"))
+        self.assertNotEqual(an.relaxed_key("0.1234561"), an.relaxed_key("0.1234564"))
+        self.assertNotEqual(an.relaxed_key("1.2341e-350"), an.relaxed_key("1.2344e-350"))
+        self.assertEqual(an.relaxed_key("1e-400"), an.relaxed_key("0.1e-399"))
+
+        # M5: reject loose 1-sig-digit / zero fuzzy rounding matches
+        idx_loose = an.build_supp_rounding_index({"0.46", "0.049"})
+        self.assertIsNone(an.find_higher_precision_supp_match("0.5", idx_loose))
+        self.assertIsNone(an.find_higher_precision_supp_match("0.0", idx_loose))
+        self.assertIsNone(an.find_higher_precision_supp_match("0.05", idx_loose))
+
+        # H5.2 & H5.4: format-equivalent duplicate deletion caught & exits 1 under --strict-no-add without --supp
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new = td / "new.md"
+            old.write_text("Cohort A hit 100.0% and Cohort B hit 100% (n = 20 in A, n = 20 in B).\n")
+            new.write_text("Cohort B hit 100% (n = 20 in B).\n")
+            r = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--json", "--old", str(old), "--new", str(new)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            drops = {d["token"] for d in json.loads(r.stdout)["conservation"]["partial_count_drops"]}
+            self.assertEqual(drops, {"100.0%", "20"})
+
+    def test_html_comment_methods_and_inline_legends_parity(self):
+        # H1 & M4: H1 title with "methods", Results subheading with "methods", HTML-commented ## Methods,
+        # Pandoc :::figure divs, and inline legends must stay aligned across scripts
+        doc = (
+            "# Scalable methods for genome assembly\n\n"
+            "**Alice Smith**¹ & **Bob Jones**²*\n\n"
+            "¹Department of Genetics, Institute.\n\n"
+            "*e-mail: alice@example.org\n\n"
+            "## Results\n\n"
+            "<!--\n## Methods\n-->\n\n"
+            "### Comparison with existing methods\n\n"
+            "Cohort A rose by 12.5% across 40 donors.\n\n"
+            ":::figure {#fig1 src=\"f1.png\" alt=\"Long alt text with 99 words\"}\n"
+            "**Figure 1 | Long legend.** Details with *P* = 0.01, *P* = 0.02, *P* = 0.03.\n"
+            ":::\n\n"
+            "![Fig 2](f2.png)\n\n"
+            "**Fig. 2a.** Multi-line caption\n"
+            "continuing on line two with 88 samples.\n\n"
+            "*Abbreviations: ABC, always be checking.*\n\n"
+            "## Online Methods\n\n"
+            "Methods text excluded.\n"
+        )
+        m_an = an.prose_metrics(an.strip_methods_and_legends(doc))
+        d_ci = ci.compute_density(doc)
+        self.assertGreater(d_ci["body_words"], 0)
+        self.assertEqual(m_an["words"], d_ci["body_words"])
+        self.assertEqual(m_an["sentences"], d_ci["body_sentences"])
+        self.assertEqual(d_ci["body_sentences"], 1)
+
 
 class TestCheckIntegrity(unittest.TestCase):
     def test_hard_wrapped_markdown_and_tables(self):
@@ -391,6 +474,115 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertIn("Pass 1 (scidedense): SKIP", r_pre.stdout)
             self.assertIn("Pass 2 (sciwrite):   SURGICAL", r_pre.stdout)
             self.assertIn("Pass 3 (humanizer):  SURGICAL_OR_SKIP", r_pre.stdout)
+
+    def test_xrefs_singular_guard_s_prefix_ranges_and_supp_figs(self):
+        # H4: singular refs must not greedily capture following numbers; S-prefix, ranges >20, and Supp Figs work
+        txt = (
+            "As shown in Supplementary Note 1, 42 samples failed (Supplementary Table 2, 30–35% higher). "
+            "See Table S1, Fig. S2, Supplementary Table S3, Supplementary Fig. 9, and Supplementary Tables 1–25."
+        )
+        bases = ci.extract_xref_bases(txt)
+        self.assertNotIn("Supplementary Note 42", bases)
+        self.assertNotIn("Supplementary Table 30", bases)
+        self.assertIn("Supplementary Table S1", bases)
+        self.assertIn("Supplementary Fig. S2", bases)
+        self.assertIn("Supplementary Table S3", bases)
+        self.assertIn("Supplementary Fig. 9", bases)
+        self.assertIn("Supplementary Table 25", bases)
+
+        supp_with_figs = "## Supplementary Note 1\n## Supplementary Tables 1–25\n## Table S1\n## Supplementary Table S3\n## Supplementary Fig. 1\n"
+        missing = ci.find_missing_supp_targets(bases, supp_with_figs)
+        self.assertEqual(missing, ["Supplementary Fig. 9", "Supplementary Fig. S2"])
+
+    def test_embedded_references_inline_code_and_table_em_dashes(self):
+        # H6 & M3: embedded ## References must not hide dropped citations or trigger UK/US spelling;
+        # inline code `arr[3]` is not a citation; table `| — |` is not a prose em-dash.
+        old = (
+            "## Results\n\n"
+            "We analysed behaviour[1][2] using `arr[3]` and 95% CI [12–18].\n\n"
+            "| Model | Score |\n|---|---|\n| A | — |\n\n"
+            "## References\n\n"
+            "1. Smith. Analyzed behavior in mice (2024).\n"
+            "2. Jones. Tumor center study — review (2025).\n"
+        )
+        new = old.replace("[1][2]", "[1]")
+        c = ci.check_citations(old, new, None)
+        self.assertEqual(c["dropped_from_old"], [2])
+        self.assertNotIn(3, ci.parse_citations(new))
+        self.assertNotIn(12, ci.parse_citations(new))
+
+        h = ci.check_hygiene(old, new)
+        self.assertEqual(h["mixed_uk_us_spelling"], [])
+        self.assertEqual(h["em_dashes_new"], 0)
+
+    def test_scientific_markup_blockquotes_pvals_and_sentence_edge_cases(self):
+        # H7: half-open intervals, math, correspondence/sig/optimal stars, double backticks, multi-line blockquotes, globs
+        ok_doc = (
+            "## Results\n\n"
+            "Bob Jones²* found x* in [0, 1) and $[0, 1)$ (+18.4 pp [+13.5, +23.4]) with ``code ` span``, 0.42*, *P* < 0.001***, "
+            "scripts/foo/*.py, 1/*k* weights, and *J. R. Stat. Soc. B* **82**.\n\n"
+            "> **Bold text spanning\n"
+            "> two blockquote lines.**\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(ok_doc), [])
+        self.assertEqual(len(ci.find_unbalanced_markup("Broken *italic here.\n")), 1)
+
+        # M1: PVAL_RE handles lowercase *p* and ignores prose *P*-values
+        self.assertEqual(len(ci.PVAL_RE.findall("*p* = 0.001, $P_{adj} < 0.01$, *P*<sub>Holm</sub> = 0.02")), 3)
+        self.assertEqual(ci.PVAL_RE.findall("Raw *P*-values and permutation *P*-values differed."), [])
+
+        # M7: sentence splitting on et al., lowercase bio starters, approx., U.S., p. 12
+        s_bio = "This matched Smith et al. Next, we tested Cohort B. mRNA levels rose. qPCR confirmed it. α-synuclein fell."
+        self.assertEqual(len(ci.split_sentences(s_bio)), 5)
+        self.assertEqual(an.split_sentences(s_bio), ci.split_sentences(s_bio))
+        s_abbr = "The cohort had approx. 50 patients (p. 12) from U.S. National Institutes."
+        self.assertEqual(ci.split_sentences(s_abbr), [s_abbr])
+        self.assertEqual(an.split_sentences(s_abbr), [s_abbr])
+
+    def test_acronyms_syllabic_hyphenated_non_defining_and_same_line_ubd(self):
+        # M2: syllabic (snATAC, SuRE, BRCA), hyphenated (RNA-seq, CRISPR-Cas9), markdown link before def,
+        # reject non-defining `(BLAST)`, catch same-line used-before-defined, ignore multi-line legends
+        txt = (
+            "## Results\n\n"
+            "**Figure 1.** Legend line one.\n"
+            "Panel b shows snATAC before text definition.\n\n"
+            "We ran the aligner (BLAST) and BLAST matched hits. "
+            "In [Genome Aggregation Database](https://gnomad.org) (gnomAD), single-nucleus ATAC (snATAC; 39 donors), "
+            "Survey of Regulatory Elements (SuRE; Note 1), breast invasive carcinoma (BRCA; *P* = 0.02), "
+            "RNA sequencing (RNA-seq), and CRISPR-associated 9 (CRISPR-Cas9) were profiled. "
+            "AUC reached 0.95; specifically, area under the curve (AUC) rose.\n"
+        )
+        defs = ci.extract_defined_acronyms(txt)
+        for expected in ("gnomAD", "snATAC", "SuRE", "BRCA", "RNA-seq", "CRISPR-Cas9", "AUC"):
+            self.assertIn(expected, defs)
+        self.assertNotIn("BLAST", defs)
+
+        ubd = {x["acronym"]: x for x in ci.find_used_before_defined(txt, defs)}
+        self.assertIn("AUC", ubd)
+        self.assertNotIn("snATAC", ubd)
+
+    def test_spelling_proper_nouns_analyses_and_preflight_preexisting_header(self):
+        # Round 1 & M6: eQTL Catalogue, Center for Genomics, analyses/analyzes, harmonized, and preflight header
+        doc = (
+            "## Results\n\n"
+            "The eQTL Catalogue and the Center for Genomics published harmonized analyses; "
+            "our pipeline analyzes each catalog cleanly.\n"
+        )
+        h = ci.check_hygiene(doc, doc)
+        self.assertEqual(h["mixed_uk_us_spelling"], [])
+        self.assertEqual(h["ai_tell_hits"], [])
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            draft = td / "draft.md"
+            draft.write_text("## Results\n\nBroken *italic on baseline.\n")
+            r = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--preflight", "--new", str(draft)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("PRE-EXISTING BASELINE ISSUES", r.stdout)
+            self.assertNotIn("BLOCKERS (NEW REGRESSIONS)", r.stdout)
 
 
 if __name__ == "__main__":

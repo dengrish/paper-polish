@@ -18,6 +18,8 @@ Usage:
   python3 audit_numbers.py --old git:HEAD:draft.md --new draft.md --supp SUPPLEMENTARY.md
   python3 audit_numbers.py --strict-no-add --old /tmp/pass1.md --new draft.md
 """
+from __future__ import annotations
+
 import argparse
 import difflib
 import json
@@ -25,11 +27,11 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 SUP_EXP_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
-DASH_TRANS = str.maketrans({"−": "-", "–": "-", "—": "-"})
+MINUS_TRANS = str.maketrans({"−": "-", "—": " "})
 
 # Strip non-data superscripts on statistical/biological symbols (e.g. *R*², R^2, χ², σ⁷⁰, s⁻¹)
 SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
@@ -41,20 +43,24 @@ LATEX_TIMES_RE = re.compile(r"\\times\b")
 LATEX_TEN_EXP_RE = re.compile(r"(?<![A-Za-z0-9_])10\^\{([-+]?\d+)\}")
 TEN_UNICODE_EXP_RE = re.compile(r"(?<![A-Za-z0-9_])10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
 
+# Unit suffixes (longest first) for both SCI_RE and UNIT_SUFFIX_RE
+_UNIT_ALT = r"(?:%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[×xXkMB])"
+
 # Matches standalone numeric literals including bare 10^b, a×10^b, aeb, leading-dot decimals (.05, -.12),
-# percentages, fold-changes, and magnitude/bio unit suffixes (302k, 3.49M, 10kb, 200aa, 50bp).
+# percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 10.5mM, 24.9pp, 25X).
+# Lookahead `(?!(?:[A-Za-z0-9_]|\.\d))` prevents decimal truncation on unlisted units while allowing `10.` at sentence end.
 SCI_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:"
-    r"(?:[-+])?10\^[-+]?\d+"
-    r"|(?:[-+])?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s*[×x]\s*10\^[-+]?\d+|[eE][-+]?\d+)?(?:%|kb|Mb|Gb|bp|nt|aa|[×xkMB])?"
+    rf"(?:[-+])?10\^[-+]?\d+{_UNIT_ALT}?"
+    rf"|(?:[-+])?(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+)(?:\s*[×x]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
     r")"
-    r"(?![A-Za-z0-9_])"
+    r"(?!(?:[A-Za-z0-9_]|\.\d))"
 )
 
-UNIT_SUFFIX_RE = re.compile(r"(%|kb|Mb|Gb|bp|nt|aa|[xMBk])$")
+UNIT_SUFFIX_RE = re.compile(r"(%|pp|min|Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]mol|[munpfµ][gLmMsV]|[kMGT]B|[gLmMsVhK]|[xkMB])$")
 
-CITATION_BRACKET_RE = re.compile(r"\[\s*\d+(?:\s*[,;\-–]\s*\d+)*\s*\](?!\()")
+CITATION_BRACKET_RE = re.compile(r"\[\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*\](?!\()")
 LATEX_CITE_RE = re.compile(r"\\cite[a-z]*\{[^}]*\}")
 CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -62,12 +68,40 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 MD_LINK_TARGET_RE = re.compile(r"\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+FENCED_DIV_OPEN_RE = re.compile(r"^:{3,}\s*(?:\{[^}]*\}|[A-Za-z][\w-]*)")
+FENCED_DIV_CLOSE_RE = re.compile(r"^:{3,}\s*$")
+INLINE_NON_BODY_PARA_RE = re.compile(
+    r"^(?:"
+    r"!\[|"
+    r"\*{1,2}(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Figure|Fig\.?|Table)\s+S?\d+[a-z]?\b|"
+    r"\*(?:Abbreviations|Note|Notes|Dimensions|†|‡)|"
+    r"(?:Abbreviations|Note|Notes|Correspondence):|"
+    r"\*\*Correspondence:|"
+    r"[†‡]|"
+    r"\*?e-mail:|"
+    r"[¹²³⁴⁵⁶⁷⁸⁹]\S|"
+    r"\*\*[^*\n]+\*\*[¹²³⁴⁵⁶⁷⁸⁹\*]"
+    r")",
+    re.IGNORECASE,
+)
 
-NON_BODY_SECTIONS = (
-    "methods", "online methods", "star methods",
-    "figure legend", "main figure legend", "extended data",
-    "references", "acknowledg", "author contribution", "competing interest",
-    "data availability", "code availability",
+NON_BODY_HEADING_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+)?"
+    r"(?:"
+    r"(?:online\s+|star\s+|materials\s+and\s+|experimental\s+)?methods\b"
+    r"|(?:main\s+)?figure\s+legends?\b"
+    r"|extended\s+data\b"
+    r"|references\b|bibliography\b"
+    r"|acknowledg(?:e?ments?)?\b"
+    r"|author\s+contributions?\b"
+    r"|competing\s+interests?\b"
+    r"|data\s+availability\b"
+    r"|code\s+availability\b"
+    r"|reporting\s+summary\b"
+    r"|funding\b"
+    r"|ethics\s+statement\b"
+    r")",
+    re.IGNORECASE,
 )
 
 
@@ -96,39 +130,69 @@ def strip_urls_and_links(text: str) -> str:
     return BARE_URL_RE.sub(" ", t)
 
 
+def _strip_citations_preserving_intervals(text: str) -> str:
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `CI [12–18]`, or `45 [32, 58]`."""
+    def repl(m: re.Match) -> str:
+        grp = m.group(1)
+        if any(int(x) == 0 for x in re.findall(r"\d+", grp)):
+            return m.group(0)
+        before = text[max(0, m.start() - 30):m.start()]
+        if ("," in grp or "–" in grp or "-" in grp) and (
+            re.search(r"\b(?:CI|CIs|IQR|interval|range|in)\s*$", before, re.IGNORECASE)
+            or re.search(r"[\d%]\s+$", before)
+        ):
+            return m.group(0)
+        return ""
+    return CITATION_BRACKET_RE.sub(repl, text)
+
+
+def _normalize_dashes_for_numbers(text: str) -> str:
+    """Convert Unicode minus to `-`, em-dashes to space, and en-dashes to space in ranges (`15%–20%`) or `-` when unary."""
+    t = text.translate(MINUS_TRANS)
+    # Range en-dash after digit, unit, or closing bracket/paren -> space
+    t = re.sub(r"(?<=[\d%×xX\)\]])–", " ", t)
+    # Unary en-dash immediately before a number (e.g. `(–0.05)`) -> minus
+    t = re.sub(r"(?<![A-Za-z0-9_%×xX\)\]])–(?=\d|\.\d)", "-", t)
+    return t.replace("–", " ")
+
+
 def preprocess_for_numbers(text: str) -> str:
     """Strip YAML frontmatter, HTML comments, code fences (preserving line numbers), URLs, citations, and symbol-superscripts."""
     t = strip_yaml_and_comments(text)
     t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
     t = strip_urls_and_links(t)
-    t = CITATION_BRACKET_RE.sub("", t)
+    t = _strip_citations_preserving_intervals(t)
     t = LATEX_CITE_RE.sub("", t)
     t = LATEX_TIMES_RE.sub("×", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
-    t = t.translate(DASH_TRANS)
+    t = _normalize_dashes_for_numbers(t)
+    # Split grid dimensions like `3x3`, `3.5x3.5`, `10×10` without splitting scientific notation `5.4×10^-3`
+    t = re.sub(r"(?<=\d)[×x](?=(?!10\^)\d)", " ", t)
     return t
 
 
 def normalize_token(tok: str) -> str:
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", tok)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
-    t = t.translate(DASH_TRANS).replace(",", "").strip()
+    t = _normalize_dashes_for_numbers(t).replace(",", "").strip()
     if t.startswith("+"):
         t = t[1:]
     if t.startswith("."):
         t = "0" + t
     elif t.startswith("-."):
         t = "-0." + t[2:]
-    m_bare = re.fullmatch(r"(-?)10\^([-+]?\d+)", t)
+    m_bare = re.fullmatch(rf"(-?)10\^([-+]?\d+)({_UNIT_ALT}?)", t)
     if m_bare:
-        sign, exp = m_bare.group(1), int(m_bare.group(2))
-        return f"{sign}1e{exp}"
+        sign, exp, unit = m_bare.group(1), int(m_bare.group(2)), m_bare.group(3)
+        if unit in ("×", "X"):
+            unit = "x"
+        return f"{sign}1e{exp}{unit}"
     t = re.sub(r"\s*[×x]\s*10\^", "e", t)
     t = re.sub(r"[eE]\+?", "e", t)
-    if t.endswith("×"):
+    if t.endswith(("×", "X")):
         t = t[:-1] + "x"
     return t
 
@@ -177,13 +241,18 @@ def find_higher_precision_supp_match(
     """
     Match a removed decimal token against a strictly higher-precision value in `--supp`
     with identical sign and unit (e.g. `-0.0089` <-> `-0.00891`, `65.4%` <-> `65.42%`).
-    Bare integers and bare powers of 10 (no decimal point) never fuzzy-match.
+    Rejects bare integers, bare powers of 10, zero, and 1-significant-digit decimals (`0.5`, `0.05`)
+    to prevent loose false matches like `0.5` <-> `0.46`.
     """
     parsed = parse_decimal_for_rounding(tok)
     if not parsed:
         return None
     is_neg, unit, tok_dec, tok_exp, has_dp = parsed
-    if not has_dp:
+    if not has_dp or tok_dec == 0:
+        return None
+    sig_digits = len(tok_dec.as_tuple().digits)
+    # Count non-leading significant digits (Decimal.as_tuple().digits has no leading zeros for nonzero)
+    if sig_digits < 2:
         return None
     quant = Decimal(1).scaleb(tok_exp)
     matches: list[tuple[Decimal, str]] = []
@@ -256,10 +325,13 @@ def find_partial_count_drops(
                 hunk_contexts.setdefault(tok, []).extend((ln, ctx) for ln, ctx, _ in chosen)
 
     # Group total occurrences by relaxed_key so format-only rewrites (e.g. 0.0054 -> 5.4e-3)
-    # do not trigger false partial occurrence drops.
+    # do not trigger false partial drops, while format-equivalent deletions (100.0% + 100% -> 100%) DO.
     old_rk_counts: Counter[str] = Counter()
+    old_rk_toks: dict[str, list[str]] = {}
     for t, ctxs in old_nums.items():
-        old_rk_counts[relaxed_key(t)] += len(ctxs)
+        rk = relaxed_key(t)
+        old_rk_counts[rk] += len(ctxs)
+        old_rk_toks.setdefault(rk, []).append(t)
     new_rk_counts: Counter[str] = Counter()
     for t, ctxs in new_nums.items():
         new_rk_counts[relaxed_key(t)] += len(ctxs)
@@ -273,27 +345,35 @@ def find_partial_count_drops(
             old_supp_rk_counts[relaxed_key(t)] += len(ctxs)
 
     drops = []
-    for tok in sorted(set(old_nums) & set(new_nums)):
-        c_old = len(old_nums[tok])
-        c_new = len(new_nums[tok])
-        if c_old <= c_new:
+    for rk in sorted(old_rk_counts):
+        c_old = old_rk_counts[rk]
+        c_new = new_rk_counts.get(rk, 0)
+        if c_new == 0 or c_old <= c_new:
             continue
-        rk = relaxed_key(tok)
-        if old_rk_counts[rk] <= new_rk_counts[rk]:
-            continue
-        drop_n = old_rk_counts[rk] - new_rk_counts[rk]
+        drop_n = c_old - c_new
         supp_delta: int | None = None
         if old_supp_rk_counts is not None:
             supp_delta = supp_rk_counts[rk] - old_supp_rk_counts[rk]
             if drop_n <= max(0, supp_delta):
                 continue
-        locs = hunk_contexts.get(tok, [])
-        line_no, ctx = locs[0] if locs else (0, old_nums[tok][0])
+        # Choose a representative token (prefer one whose exact count dropped in changed hunks)
+        cands = sorted(old_rk_toks[rk])
+        rep_tok = next(
+            (t for t in cands if len(old_nums[t]) > len(new_nums.get(t, [])) and t in hunk_contexts),
+            next((t for t in cands if len(old_nums[t]) > len(new_nums.get(t, []))), cands[0]),
+        )
+        locs = hunk_contexts.get(rep_tok, [])
+        if not locs:
+            for t in cands:
+                if t in hunk_contexts:
+                    locs = hunk_contexts[t]
+                    break
+        line_no, ctx = locs[0] if locs else (0, old_nums[rep_tok][0])
         drops.append({
-            "token": tok,
+            "token": rep_tok,
             "old_count": c_old,
             "new_count": c_new,
-            "in_supp": (tok in supp_nums or supp_rk_counts[rk] > 0),
+            "in_supp": (rep_tok in supp_nums or supp_rk_counts[rk] > 0),
             "supp_delta": supp_delta,
             "line": line_no,
             "context": ctx,
@@ -302,21 +382,19 @@ def find_partial_count_drops(
 
 
 def relaxed_key(tok: str) -> str:
-    """Format-invariant key preserving sign, extreme exponents, and unit class while unifying decimal <-> sci notation."""
+    """Exact format-invariant key preserving full precision, sign, extreme exponents, and unit class."""
     t, unit = split_unit(tok)
-
     try:
-        m_exp = re.fullmatch(r"(-?\d+(?:\.\d+)?)[eE]([-+]?\d+)", t)
-        if m_exp:
-            mant = float(m_exp.group(1))
-            exp = int(m_exp.group(2))
-            if abs(exp) >= 300:
-                return f"{mant:.3f}e{exp:+d}{unit}"
-        val = float(t)
-        if val == 0:
-            return f"0{unit}"
-        return f"{val:.6g}{unit}"
-    except ValueError:
+        with localcontext() as ctx:
+            ctx.prec = 50
+            ctx.Emin = -999999
+            ctx.Emax = 999999
+            dec = Decimal(t)
+            if dec == 0:
+                return f"0{unit}"
+            norm = dec.normalize()
+            return f"{norm}{unit}"
+    except InvalidOperation:
         return f"{t}{unit}"
 
 
@@ -339,44 +417,73 @@ def extract_numbers_with_context(text: str) -> dict[str, list[str]]:
 
 
 def strip_methods_and_legends(text: str) -> str:
-    """Strip non-body sections using heading-level tracking so subheadings inside Methods never leak."""
+    """Strip non-body sections (anchored H2/H3), Pandoc figure divs, and inline figure/table legends/footnotes."""
+    clean = strip_yaml_and_comments(text)
     out = []
     skip_level: int | None = None
     in_code = False
-    for ln in text.splitlines():
-        if ln.lstrip().startswith("```"):
+    in_fenced_div = False
+    in_inline_non_body = False
+    for ln in clean.splitlines():
+        s = ln.strip()
+        if s.startswith("```"):
             in_code = not in_code
+            in_inline_non_body = False
             continue
         if in_code:
             continue
+        if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
+            in_fenced_div = True
+            in_inline_non_body = False
+            continue
+        if in_fenced_div:
+            if FENCED_DIV_CLOSE_RE.match(s):
+                in_fenced_div = False
+            continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
+            in_inline_non_body = False
             lvl = len(m.group(1))
-            sec = m.group(2).lower()
+            sec = m.group(2).strip()
             if skip_level is not None and lvl > skip_level:
                 continue
-            if any(k in sec for k in NON_BODY_SECTIONS):
+            if lvl >= 2 and NON_BODY_HEADING_RE.match(sec):
                 skip_level = lvl
                 continue
             if skip_level is not None and lvl <= skip_level:
                 skip_level = None
+            continue
         if skip_level is None:
+            if not s or s.startswith("|") or s in ("---", "***", "___"):
+                in_inline_non_body = False
+                out.append(ln)
+                continue
+            if s.startswith("!["):
+                in_inline_non_body = False
+                out.append("")
+                continue
+            if INLINE_NON_BODY_PARA_RE.match(s):
+                in_inline_non_body = True
+                continue
+            if in_inline_non_body:
+                continue
             out.append(ln)
     return "\n".join(out)
 
 
 def split_sentences(text: str) -> list[str]:
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Supp|Extended|al|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
         text,
     )
-    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
+    sent_text = re.sub(r"\bal\.(?=\s*(?:\[|\(|\d|,|[a-z]))", "al<DOT>", sent_text)
+    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw_sents = [
         s.strip()
-        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“])", sent_text)
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω]|[a-z]{1,3}[A-Z])", sent_text)
         if s.strip()
     ]
     return [s.replace("<DOT>", ".") for s in raw_sents]
@@ -387,12 +494,14 @@ def iter_paragraphs(text: str) -> list[str]:
     paras: list[str] = []
     buf: list[str] = []
     in_code = False
+    in_blockquote = False
 
     def flush() -> None:
-        nonlocal buf
+        nonlocal buf, in_blockquote
         if buf:
             paras.append(" ".join(buf))
             buf = []
+        in_blockquote = False
 
     for ln in clean.splitlines():
         s = ln.strip()
@@ -405,7 +514,15 @@ def iter_paragraphs(text: str) -> list[str]:
         if not s or s.startswith("#") or s.startswith("|") or s in ("---", "***", "___"):
             flush()
             continue
-        if LIST_ITEM_RE.match(ln) or s.startswith(">"):
+        if s.startswith(">"):
+            if not in_blockquote:
+                flush()
+                in_blockquote = True
+            buf.append(re.sub(r"^>\s?", "", s))
+            continue
+        if in_blockquote:
+            flush()
+        if LIST_ITEM_RE.match(ln):
             flush()
             buf.append(s)
             continue
@@ -545,8 +662,9 @@ def main() -> int:
         print(f"  Format/rounding in main:   {c['present_in_main_relaxed']}")
         print(f"  Archived in supplement:    {c['archived_in_supp']}")
         print(f"  Archived in supp (higher): {c['archived_in_supp_rounded_count']}")
-        if args.show_all and c["archived_in_supp_rounded"]:
-            for item in c["archived_in_supp_rounded"]:
+        if c["archived_in_supp_rounded"]:
+            r_limit = None if args.show_all else 10
+            for item in c["archived_in_supp_rounded"][:r_limit]:
                 print(f"    ~ {item['token']:14s} -> {item['supp_match']}")
         print(f"  Unaccounted (review!):     {c['unaccounted_count']}")
         for item in c["unaccounted"]:
@@ -568,7 +686,7 @@ def main() -> int:
                 loc = f"L{item['line']} " if item["line"] else ""
                 print(f"    ~ {item['token']:14s} ({item['old_count']}->{item['new_count']}, {supp_info}) | {loc}...{item['context']}...")
 
-    if args.strict_no_add and (unaccounted or added_novel):
+    if args.strict_no_add and (unaccounted or added_novel or (not args.supp and partial_drops)):
         return 1
     return 0
 
