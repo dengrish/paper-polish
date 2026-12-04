@@ -368,16 +368,35 @@ def body_lines_with_numbers(text: str) -> list[tuple[int, str]]:
     return iter_paragraphs(text, body_only=True)
 
 
+HTML_INLINE_TAG_RE = re.compile(
+    r"</?(?:sub|sup|em|strong|i|b|u|s|code|span|small|mark|del|ins|abbr|br|p|div|a|img|kbd|var|cite|q)"
+    r"(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))*\s*/?>",
+    re.IGNORECASE,
+)
+_HAS_WORD_CHAR_RE = re.compile(r"\w")
+
+
+def count_words(s: str) -> int:
+    """Count prose words without inflating on HTML tags (<sub>), decimals, slashes, or standalone operators."""
+    plain = HTML_INLINE_TAG_RE.sub("", s).replace("—", " ")
+    return sum(1 for tok in plain.split() if _HAS_WORD_CHAR_RE.search(tok))
+
+
 def split_sentences(line: str) -> list[str]:
     clean = CITE_GROUP_RE.sub("", line)
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|spp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
         clean,
     )
-    # Protect `et al.` unless followed by a capitalized new sentence
-    sent_text = re.sub(r"\bal\.(?=\s*(?:\[|\(|\d|,|[a-z]))", "al<DOT>", sent_text)
-    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
+    # Protect `et al.` unless followed by a capitalized new sentence (keeping mid-sentence
+    # italic species like `*E. coli*` and hyphenated/CamelCase terms like `Hi-C`, `PhageScope`)
+    sent_text = re.sub(
+        r"\bal\.(?=\s*(?:\[|\(|\d|,|;|:|[a-z]|\*[A-Z]\.|[A-Z][a-z]*-[A-Z]|[A-Z][a-z]+[A-Z]))",
+        "al<DOT>",
+        sent_text,
+    )
+    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|s\.e|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw = [
@@ -405,7 +424,7 @@ def compute_density(text: str) -> dict:
         clean_ln = BARE_URL_RE.sub(" ", MD_LINK_TEXT_RE.sub(r"\1", ln))
         for s in split_sentences(clean_ln):
             total_sents += 1
-            w = len(re.findall(r"\b[\w'’-]+\b", s))
+            w = count_words(s)
             p_cnt = len(re.findall(r"\([^)]*\)", s))
             pv_cnt = len(PVAL_RE.findall(s))
             total_words += w
@@ -878,7 +897,7 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
     unclosed = False
     while i < n:
         if para[i] == "\\" and i + 1 < n and para[i + 1] == "`":
-            out.append(" ")
+            out.append("code")
             i += 2
             continue
         if para[i] == "`":
@@ -900,7 +919,7 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
                 else:
                     k += 1
             if found != -1:
-                out.append(" ")
+                out.append("code")
                 i = found
             else:
                 unclosed = True
@@ -960,18 +979,19 @@ def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, st
         if bad_ticks:
             add_issue("odd_backticks")
         # Strip complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
-        clean_p = MD_LINK_RE.sub(" ", no_code)
+        clean_p = MD_LINK_RE.sub("link", no_code)
         # Strip display math `$$...$$`, exempt standalone currency (`$5`, `$500`, `$1,200.50`, `$5M`),
-        # then strip Pandoc-style inline `$...$` (leaving escaped `\$` alone)
-        no_math = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean_p)
+        # then strip Pandoc-style inline `$...$` (leaving escaped `\$` alone). Use non-space placeholders
+        # so bold/italic delimiters around code/links/math (e.g. `**from `AVrC`**`) never look standalone.
+        no_math = re.sub(r"\$\$[\s\S]+?\$\$", "math", clean_p)
         if "$$" in no_math:
             add_issue("unbalanced_display_math")
         no_math = re.sub(
-            r"(?:^|(?<=[\s(\[—–/≈~\"'\*]))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-/]|$)(?!\s+[*/=<>^\\])",
-            " ",
+            r"(?:^|(?<=[\s(\[—–/≈~\"'\*]))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
+            "curr",
             no_math,
         )
-        no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", " ", no_math)
+        no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", "math", no_math)
         # Exempt mathematical half-open numeric intervals like `[0, 1)`, `(0, 1]`, `[0%, 100%)`
         # strictly on numeric endpoints so nested CIs like `(+18.4 pp [+13.5, +23.4])` stay untouched
         _ep = r"[-+−]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?|∞|inf)"

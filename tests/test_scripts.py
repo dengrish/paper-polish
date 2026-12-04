@@ -1330,6 +1330,42 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(r_long.returncode, 0)
             self.assertIn("Body sentences >60 words (1; max 65w): L3(65w)", r_long.stdout)
 
+    def test_v121_et_al_proper_terms_word_count_and_bold_code_spans(self):
+        # 1. `et al.` before hyphenated/CamelCase assay terms (`Hi-C`, `PhageScope`), italic species (`*E. coli*`),
+        #    plus `spp.` and `s.e.` must NOT split mid-sentence, while genuine new sentences still split.
+        for one_sent in [
+            "Zero switches appeared in Bignaud et al.[20] Hi-C (0/47) or isolates.",
+            "Comparison used Gaborieau et al.[1] *E. coli* isolates and Smith et al. PhageScope bins.",
+            "Multiple *Vibrio* spp. (n = 12) showed 0.398 ± 0.134 s.e. (Fig. 2) across cohorts.",
+        ]:
+            self.assertEqual(len(ci.split_sentences(one_sent)), 1, msg=one_sent)
+            self.assertEqual(an.split_sentences(one_sent), ci.split_sentences(one_sent), msg=one_sent)
+        two_sent = "This matched Smith et al.[20] Next, we tested Cohort B."
+        self.assertEqual(len(ci.split_sentences(two_sent)), 2)
+        self.assertEqual(an.split_sentences(two_sent), ci.split_sentences(two_sent))
+
+        # 2. Word counting does not inflate on HTML tags (<sub>), decimals, slashes, en-dash ranges, or operators,
+        #    still splits unspaced em-dashes, and preserves exact parity between check_integrity and audit_numbers.
+        stat_doc = (
+            "## Results\n\n"
+            "Isolates (*n* = 1,923) suppressed shifts 10.9-fold "
+            "(RR = 0.092, *P*<sub>hf</sub> = 8.76 × 10⁻⁸, CI 0.017–0.740, 0/47)—confirming a<b and c>d.\n"
+        )
+        d_ci = ci.compute_density(stat_doc)
+        d_an = an.prose_metrics(stat_doc, body_only=True)
+        self.assertEqual(d_ci["body_sentences"], 1)
+        self.assertEqual(d_ci["body_words"], 18)
+        self.assertEqual(d_an["words"], d_ci["body_words"])
+        self.assertEqual(d_an["sentences"], d_ci["body_sentences"])
+
+        # 3. Bold/italic wrapping inline code, links, math, or currency must not trip `odd_bold_markers`
+        bold_doc = (
+            "## Results\n\n"
+            "Auditing revealed that **967 came from `AVrC`** alongside **see [Table 1](https://example.org)**, "
+            "**effect $P < 0.01$**, and **$500** versus $600.\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(bold_doc), [])
+
 
 if __name__ == "__main__":
     unittest.main()

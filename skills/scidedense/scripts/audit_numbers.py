@@ -558,15 +558,33 @@ def strip_methods_and_legends(text: str) -> str:
     return "\n\n".join(iter_paragraphs(text, body_only=True))
 
 
+HTML_INLINE_TAG_RE = re.compile(
+    r"</?(?:sub|sup|em|strong|i|b|u|s|code|span|small|mark|del|ins|abbr|br|p|div|a|img|kbd|var|cite|q)"
+    r"(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))*\s*/?>",
+    re.IGNORECASE,
+)
+_HAS_WORD_CHAR_RE = re.compile(r"\w")
+
+
+def count_words(s: str) -> int:
+    """Count prose words without inflating on HTML tags (<sub>), decimals, slashes, or standalone operators."""
+    plain = HTML_INLINE_TAG_RE.sub("", s).replace("—", " ")
+    return sum(1 for tok in plain.split() if _HAS_WORD_CHAR_RE.search(tok))
+
+
 def split_sentences(text: str) -> list[str]:
     clean = CITATION_BRACKET_RE.sub("", text)
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|spp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
         clean,
     )
-    sent_text = re.sub(r"\bal\.(?=\s*(?:\[|\(|\d|,|[a-z]))", "al<DOT>", sent_text)
-    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
+    sent_text = re.sub(
+        r"\bal\.(?=\s*(?:\[|\(|\d|,|;|:|[a-z]|\*[A-Z]\.|[A-Z][a-z]*-[A-Z]|[A-Z][a-z]+[A-Z]))",
+        "al<DOT>",
+        sent_text,
+    )
+    sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|s\.e|n\.s|U\.S|U\.K)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw_sents = [
@@ -678,7 +696,7 @@ def prose_metrics(text: str, body_only: bool = False) -> dict:
     for para in paras:
         clean_p = CITATION_BRACKET_RE.sub("", strip_urls_and_links(para))
         for s in split_sentences(clean_p):
-            w = len(re.findall(r"\b[\w'’-]+\b", s))
+            w = count_words(s)
             total_words += w
             total_parens += len(re.findall(r"\([^)]*\)", s))
             sent_lens.append(w)
