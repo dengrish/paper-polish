@@ -74,7 +74,8 @@ asking any questions, automatically inspect `<draft_dir>` (and any
 files:
 
 - **Companion supplementary file(s)** (case-insensitive): `SUPPLEMENTARY*.md`,
-  `SI*.md`, `supplement*.md`, `extended_data*.md` (or `.tex` equivalents),
+  `SI*.md`, `supplement*.md`, `extended_data*.md` (Markdown primary; prose rules
+  also apply to `.tex` equivalents, while deterministic scripts target Markdown),
   excluding `<draft_path>`. If multiple supplementary files exist (e.g. separate
   notes and tables), pass **all** of them via repeated `--supp` flags to both
   scripts.
@@ -241,10 +242,11 @@ diff audit only if subagent tools are unavailable).
   2. When the baseline differs from git `HEAD` (e.g. polishing an uncommitted
      edit), generate word-level diffs yourself via
      `git diff --no-index --word-diff=plain <run_tmp>/baseline_draft.md <draft_path> || true`
-     (and likewise for modified supplementary files) and **paste the word-level
-     diff + Layer A outputs inline into the subagent prompt** (splitting by
-     top-level section if the diff exceeds ~40 KB), because `research` runs in a
-     workspace sandbox and may not have read access to `/tmp`.
+     (and likewise for modified supplementary files—using `/dev/null` for a
+     newly created Supplement) and **paste the word-level diff + Layer A outputs
+     inline into the subagent prompt** (splitting by top-level section if the
+     diff exceeds ~40 KB), because `research` runs in a workspace sandbox and
+     may not have read access to `/tmp`.
   3. Always pass the workspace paths to `<draft_path>`, `<supp_path>`,
      `<refs_path>`, and any discovered provenance/spec companions (e.g.
      `numbers.json`, `FIGURE_SPEC.md`) so the reviewer can cross-check entity
@@ -288,8 +290,8 @@ tagged:
 #### Fix, Revert & Re-Verify Loop (Max 2 Iterations)
 - Fix **every `BLOCKER` and `MAJOR`** finding from Layer A and Layer B (**revert**
   any hunk flagged for over-trimming or gratuitous churn back to baseline).
-- Re-run Layer A after patching/reverting (and re-check repaired `BLOCKER` hunks
-  with the reviewer).
+- Re-run Layer A after patching/reverting (and re-check repaired `BLOCKER` and
+  `MAJOR` hunks with the reviewer).
 - Cap the Fix/Revert cycle at **2 iterations**: if any non-trivial ambiguity
   remains after 2 cycles, stop and surface it concisely to the user rather than
   churning.

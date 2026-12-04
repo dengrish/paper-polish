@@ -32,7 +32,7 @@ MD_LINK_RE = re.compile(r"\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_LINK_TEXT_RE = re.compile(r"\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_REF_LINK_RE = re.compile(r"\[[^\]]*[^\d\s,\-–\]][^\]]*\]\[\s*(\d+)\s*\]")
 MD_REF_DEF_RE = re.compile(
-    r"(?m)^\s*\[(\d+)\]:\s*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:\s+[\"'(\n].*)?$"
+    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$"
 )
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -176,7 +176,7 @@ def strip_yaml_frontmatter(text: str) -> str:
 
 def strip_non_prose(text: str) -> str:
     t = strip_yaml_frontmatter(text)
-    t = CODE_FENCE_RE.sub(" ", t)
+    t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
     t = MD_LINK_RE.sub(" ", t)
     return t
 
@@ -254,14 +254,18 @@ def body_lines_with_numbers(text: str) -> list[tuple[int, str]]:
 def split_sentences(line: str) -> list[str]:
     clean = CITE_GROUP_RE.sub("", line)
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Extended|al|vs|Dr|Prof|No|Eq|sp|subsp|var|cf|ca)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|al|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca)\.",
         r"\1<DOT>",
         clean,
     )
     sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
-    raw = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9`*])", sent_text) if s.strip()]
+    raw = [
+        s.strip()
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“])", sent_text)
+        if s.strip()
+    ]
     return [s.replace("<DOT>", ".") for s in raw]
 
 
@@ -410,6 +414,7 @@ def check_citations(old_text: str, new_text: str, refs_text: str | None) -> dict
         "dropped_from_old": dropped,
         "added_vs_old": added,
         "old_out_of_order_count": len(old_ooo),
+        "old_out_of_order_cited": sorted({x["cited"] for x in old_ooo}),
         "out_of_order_first_appearance": new_ooo,
         "refs_total": len(ref_ids) if refs_text else None,
         "uncited_refs": uncited_refs,
@@ -470,7 +475,8 @@ def find_missing_supp_targets(bases: set[str], supp_text: str) -> list[str]:
     for lbl in sorted(bases):
         if lbl.startswith("Supplementary Table") or lbl.startswith("Supplementary Note"):
             pat = re.compile(rf"(?m)^#{{1,4}}\s+.*?\b{re.escape(lbl)}\b", re.IGNORECASE)
-            if not pat.search(supp_text) and lbl.lower() not in supp_norm.lower():
+            word_pat = re.compile(rf"\b{re.escape(lbl)}\b", re.IGNORECASE)
+            if not pat.search(supp_text) and not word_pat.search(supp_norm):
                 missing.append(lbl)
     return missing
 
@@ -597,28 +603,58 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
     }
 
 
-def find_unbalanced_markup(text: str) -> list[dict]:
+def _find_unbalanced_markup_with_fp(text: str) -> list[tuple[dict, tuple[str, str]]]:
     """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph."""
-    unbalanced = []
+    unbalanced: list[tuple[dict, tuple[str, str]]] = []
     for line_no, para in iter_paragraphs(text, body_only=False):
+        fp_prefix = para[:60]
+
+        def add_issue(issue: str) -> None:
+            unbalanced.append(({"line": line_no, "issue": issue}, (issue, fp_prefix)))
+
         if para.count("`") % 2 != 0:
-            unbalanced.append({"line": line_no, "issue": "odd_backticks"})
+            add_issue("odd_backticks")
         # Strip inline code and complete Markdown links (broken links won't match MD_LINK_RE and remain caught)
         clean_p = MD_LINK_RE.sub(" ", INLINE_CODE_RE.sub("", para))
         if clean_p.count("(") != clean_p.count(")"):
-            unbalanced.append({"line": line_no, "issue": f"unbalanced_parens ({clean_p.count('(')} vs {clean_p.count(')')})"})
+            add_issue(f"unbalanced_parens ({clean_p.count('(')} vs {clean_p.count(')')})")
         if clean_p.count("[") != clean_p.count("]"):
-            unbalanced.append({"line": line_no, "issue": f"unbalanced_brackets ({clean_p.count('[')} vs {clean_p.count(']')})"})
-        no_math = re.sub(r"\$[^$\n]+\$", "", clean_p)
+            add_issue(f"unbalanced_brackets ({clean_p.count('[')} vs {clean_p.count(']')})")
+        # Strip display math `$$...$$` and inline `$...$` before checking asterisks
+        no_math = re.sub(r"\$\$[\s\S]+?\$\$", "", clean_p)
+        no_math = re.sub(r"\$[^$\n]+\$", "", no_math)
         no_bullet = re.sub(r"^\s*\*\s+", "", no_math)
-        bold_cnt = len(re.findall(r"(?<!\*)\*\*(?!\*)", no_bullet))
+        no_esc = no_bullet.replace(r"\*", "")
+        # Strip standalone statistical significance markers like `(*, P < 0.05; **, ...; ***, ...)`
+        no_sig = re.sub(r"(?<=[\(\s,;])\*{1,3}(?=[\)\s,;:])", "", no_esc)
+        # Decompose every asterisk run of length k into `k // 2` bold markers and `k % 2` italic markers
+        # so valid nested `**bold *italic***` and `***bold italic***` balance cleanly.
+        runs = [len(m.group(0)) for m in re.finditer(r"\*+", no_sig)]
+        bold_cnt = sum(k // 2 for k in runs)
+        italic_cnt = sum(k % 2 for k in runs)
         if bold_cnt % 2 != 0:
-            unbalanced.append({"line": line_no, "issue": f"odd_bold_markers ({bold_cnt})"})
-        no_bold = re.sub(r"(?<!\*)\*\*(?!\*)", "", no_bullet)
-        no_esc = no_bold.replace(r"\*", "")
-        if no_esc.count("*") % 2 != 0:
-            unbalanced.append({"line": line_no, "issue": f"odd_italic_markers ({no_esc.count('*')})"})
+            add_issue(f"odd_bold_markers ({bold_cnt})")
+        if italic_cnt % 2 != 0:
+            add_issue(f"odd_italic_markers ({italic_cnt})")
     return unbalanced
+
+
+def find_unbalanced_markup(text: str) -> list[dict]:
+    """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph."""
+    return [item for item, _ in _find_unbalanced_markup_with_fp(text)]
+
+
+def count_prose_spelling(word: str, prose: str) -> int:
+    """Count word occurrences while skipping Title-Case proper nouns (e.g. `National Center`)."""
+    count = 0
+    for m in re.finditer(rf"\b{word}\b", prose, re.IGNORECASE):
+        tok = m.group(0)
+        if tok[0].isupper():
+            before = prose[max(0, m.start() - 40):m.start()]
+            if re.search(r"\b[A-Z][A-Za-z0-9\-]+[ \t]+$", before):
+                continue
+        count += 1
+    return count
 
 
 def count_em_dashes_prose(text: str) -> tuple[int, list[int]]:
@@ -648,8 +684,8 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
     prose_only = INLINE_CODE_RE.sub(" ", strip_non_prose(new_text))
     mixed_spelling = []
     for uk, us in UK_US_PAIRS:
-        n_uk = len(re.findall(rf"\b{uk}\b", prose_only, re.IGNORECASE))
-        n_us = len(re.findall(rf"\b{us}\b", prose_only, re.IGNORECASE))
+        n_uk = count_prose_spelling(uk, prose_only)
+        n_us = count_prose_spelling(us, prose_only)
         if n_uk > 0 and n_us > 0:
             mixed_spelling.append({"uk": uk, "uk_count": n_uk, "us": us, "us_count": n_us})
 
@@ -670,8 +706,11 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
                 ai_hits.append({"line": line_no, "kind": kind, "match": m.group(0)[:60]})
     ai_hits.sort(key=lambda x: x["line"])
 
-    old_unbal = find_unbalanced_markup(old_text)
-    new_unbal = find_unbalanced_markup(new_text)
+    old_unbal_pairs = _find_unbalanced_markup_with_fp(old_text)
+    new_unbal_pairs = _find_unbalanced_markup_with_fp(new_text)
+    old_unbal_fps = {fp for _, fp in old_unbal_pairs}
+    new_unbal = [item for item, _ in new_unbal_pairs]
+    newly_unbal = [item for item, fp in new_unbal_pairs if fp not in old_unbal_fps]
 
     return {
         "em_dashes_old": old_em,
@@ -682,8 +721,9 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
         "body_sentences_gt_60w": density["body_sentences_gt_60w"],
         "mixed_uk_us_spelling": mixed_spelling,
         "ai_tell_hits": ai_hits,
-        "old_markup_unbalanced_count": len(old_unbal),
+        "old_markup_unbalanced_count": len(old_unbal_pairs),
         "markup_unbalanced": new_unbal,
+        "new_markup_unbalanced": newly_unbal,
     }
 
 
@@ -761,12 +801,15 @@ def main() -> int:
         blockers.append(f"Dropped citations vs baseline: {cites['dropped_from_old']}")
 
     if cites["out_of_order_first_appearance"]:
-        ooo_slice = cites["out_of_order_first_appearance"] if args.show_all else cites["out_of_order_first_appearance"][:5]
-        msg = f"Out-of-order first-appearance citations: {ooo_slice}"
-        if not args.preflight and cites["old_out_of_order_count"] > 0 and len(cites["out_of_order_first_appearance"]) <= cites["old_out_of_order_count"]:
-            preexisting.append(msg)
+        old_ooo_cited = set(cites["old_out_of_order_cited"])
+        new_ooo_only = [x for x in cites["out_of_order_first_appearance"] if x["cited"] not in old_ooo_cited]
+        if not args.preflight and not new_ooo_only:
+            ooo_slice = cites["out_of_order_first_appearance"] if args.show_all else cites["out_of_order_first_appearance"][:5]
+            preexisting.append(f"Out-of-order first-appearance citations (pre-existing): {ooo_slice}")
         else:
-            blockers.append(msg)
+            items = new_ooo_only if (not args.preflight and new_ooo_only) else cites["out_of_order_first_appearance"]
+            ooo_slice = items if args.show_all else items[:5]
+            blockers.append(f"Out-of-order first-appearance citations: {ooo_slice}")
 
     if cites["unresolved_cites"]:
         new_unres = sorted(set(cites["unresolved_cites"]) - set(cites["old_unresolved_cites"]))
@@ -789,10 +832,11 @@ def main() -> int:
             blockers.append(f"Cited Supplementary targets missing from --supp: {newly_missing or xrefs['missing_supp_targets']}")
 
     if hyg["markup_unbalanced"]:
-        if not args.preflight and hyg["old_markup_unbalanced_count"] >= len(hyg["markup_unbalanced"]):
+        newly_unbal = hyg["new_markup_unbalanced"]
+        if not args.preflight and not newly_unbal:
             preexisting.append(f"Unbalanced markdown/parens/brackets (pre-existing): {hyg['markup_unbalanced']}")
         else:
-            blockers.append(f"Unbalanced markdown/parens/brackets on lines: {hyg['markup_unbalanced']}")
+            blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal or hyg['markup_unbalanced']}")
 
     if acros["lost_definitions_still_used"]:
         # Deterministic Pass-1 regression: promote to BLOCKER in audit mode

@@ -155,6 +155,40 @@ class TestAuditNumbers(unittest.TestCase):
             self.assertEqual(drops[0]["line"], 3)
             self.assertIn("103 sites", drops[0]["context"])
 
+    def test_code_fence_line_numbers_format_only_drops_and_closest_rounding(self):
+        # 1. Code fences preserve line numbers in partial count drops
+        old_cf = (
+            "## Results\n\n"
+            "```python\n"
+            "a = 1\nb = 2\nc = 3\n"
+            "```\n\n"
+            "Group A had 19 clades and 19 isolates.\n"
+        )
+        new_cf = old_cf.replace(" and 19 isolates", "")
+        drops = an.find_partial_count_drops(
+            old_cf, new_cf,
+            an.extract_numbers_with_context(old_cf),
+            an.extract_numbers_with_context(new_cf),
+            {}, None,
+        )
+        self.assertEqual([(d["token"], d["line"]) for d in drops], [("19", 9)])
+
+        # 2. Format-only rewrite (0.0054 -> 5.4e-3) does not trigger a partial drop
+        old_fmt = "First P = 0.0054 and second P = 0.0054.\n"
+        new_fmt = "First P = 0.0054 and second P = 5.4 × 10⁻³.\n"
+        drops_fmt = an.find_partial_count_drops(
+            old_fmt, new_fmt,
+            an.extract_numbers_with_context(old_fmt),
+            an.extract_numbers_with_context(new_fmt),
+            {}, None,
+        )
+        self.assertEqual(drops_fmt, [])
+
+        # 3. Closest higher-precision candidate wins tie-break
+        idx = an.build_supp_rounding_index({"-0.0225", "-0.0232", "1.054e-305"})
+        self.assertEqual(an.find_higher_precision_supp_match("-0.023", idx), "-0.0232")
+        self.assertEqual(an.find_higher_precision_supp_match("1.05e-305", idx), "1.054e-305")
+
 
 class TestCheckIntegrity(unittest.TestCase):
     def test_hard_wrapped_markdown_and_tables(self):
@@ -201,8 +235,63 @@ class TestCheckIntegrity(unittest.TestCase):
             "Values lie in [0, 1] and [0, 100]; note[^1], [see paper][9], adjacent[1][2], "
             "real[3–5], and (area under the curve [AUC][6] 0.561).\n\n"
             "[9]: https://example.org/paper\n"
+            "\"Quoted line on next line with [7] inside.\"\n"
         )
-        self.assertEqual(ci.parse_citations(txt), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(ci.parse_citations(txt), [1, 2, 3, 4, 5, 6, 7])
+
+    def test_missing_supp_target_word_boundary_and_code_fence_lines(self):
+        # Supplementary Table 1 must still be flagged missing when only Table 10 exists
+        self.assertEqual(
+            ci.find_missing_supp_targets({"Supplementary Table 1"}, "## Supplementary Table 10\nData.\n"),
+            ["Supplementary Table 1"],
+        )
+        # Multi-line code fence preserves exact line numbers in used_before_defined
+        doc = (
+            "## Results\n\n"
+            "```bash\n"
+            "echo 1\necho 2\necho 3\n"
+            "```\n\n"
+            "We used CR1 on line 9.\n\n"
+            "Later we define cluster-robust (CR1) on line 11.\n"
+        )
+        ubd = ci.check_acronyms(doc, doc)["used_before_defined"]
+        self.assertEqual(ubd, [{"acronym": "CR1", "first_used_line": 9, "defined_line": 11}])
+
+    def test_sentence_splitting_abbreviations_and_parenthetical_sentences(self):
+        s1 = "As shown in Ref. 26 and Refs. 1–3, values matched Supp. Table 1."
+        s2 = "Cohort A rose (*P* = 0.01). (See Supplementary Note 1.) Cohort B fell."
+        self.assertEqual(ci.split_sentences(s1), [s1])
+        self.assertEqual(an.split_sentences(s1), [s1])
+        self.assertEqual(
+            ci.split_sentences(s2),
+            ["Cohort A rose (*P* = 0.01).", "(See Supplementary Note 1.)", "Cohort B fell."],
+        )
+        self.assertEqual(an.split_sentences(s2), ci.split_sentences(s2))
+
+    def test_proper_noun_uk_us_and_set_diff_preexisting_regressions(self):
+        # Proper noun `National Center` alongside British `centre` must not trigger mixed spelling
+        doc_ok = "Data from the National Center for Research lay at the centre.\n"
+        self.assertEqual(ci.check_hygiene(doc_ok, doc_ok)["mixed_uk_us_spelling"], [])
+        doc_mix = "Centre values differed from center values.\n"
+        self.assertEqual(len(ci.check_hygiene(doc_mix, doc_mix)["mixed_uk_us_spelling"]), 1)
+
+        # Fixing one pre-existing unbalanced paragraph while breaking a different one must be a BLOCKER
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old = td / "old.md"
+            new = td / "new.md"
+            old.write_text("## Results\n\nPara one has broken *italic.\n\nPara two is clean[1][3].\n")
+            new.write_text("## Results\n\nPara one is fixed *italic*.\n\nPara two broke (paren[1][2][4].\n")
+            r = subprocess.run(
+                ["python3", str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            rep = json.loads(r.stdout)
+            self.assertEqual(rep["verdict"], "FAIL")
+            joined = " ".join(rep["blockers"])
+            self.assertIn("Unbalanced", joined)
+            self.assertIn("Out-of-order", joined)
 
     def test_used_before_defined_ignores_proper_tool_hyphen_compounds(self):
         txt = (
@@ -238,6 +327,10 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(len(ci.find_unbalanced_markup("Broken (*P = 0.01).\n")), 1)
         self.assertEqual(len(ci.find_unbalanced_markup("Broken **bold and [13.\n")), 2)
         self.assertEqual(len(ci.find_unbalanced_markup("See [broken](https://example.org/foo.\n")), 1)
+        # Valid nested bold+italic, significance asterisks, and display math must not false-flag
+        self.assertEqual(ci.find_unbalanced_markup("Mixed **bold *italic*** and ***all*** text.\n"), [])
+        self.assertEqual(ci.find_unbalanced_markup("Significance (*, *P* < 0.05; **, *P* < 0.01; ***, *P* < 0.001).\n"), [])
+        self.assertEqual(ci.find_unbalanced_markup("Math $$\na * b = c\n$$ here.\n"), [])
 
     def test_end_to_end_polish_and_repeat_run_idempotency(self):
         with tempfile.TemporaryDirectory() as td:

@@ -97,9 +97,9 @@ def strip_urls_and_links(text: str) -> str:
 
 
 def preprocess_for_numbers(text: str) -> str:
-    """Strip YAML frontmatter, HTML comments, URLs, citations, symbol-superscripts and normalize 10^x."""
+    """Strip YAML frontmatter, HTML comments, code fences (preserving line numbers), URLs, citations, and symbol-superscripts."""
     t = strip_yaml_and_comments(text)
-    t = CODE_FENCE_RE.sub(" ", t)
+    t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
     t = strip_urls_and_links(t)
     t = CITATION_BRACKET_RE.sub("", t)
     t = LATEX_CITE_RE.sub("", t)
@@ -186,6 +186,7 @@ def find_higher_precision_supp_match(
     if not has_dp:
         return None
     quant = Decimal(1).scaleb(tok_exp)
+    matches: list[tuple[Decimal, str]] = []
     for cand_tok, cand_dec, cand_exp in supp_index.get((is_neg, unit), ()):
         if cand_exp >= tok_exp:
             continue
@@ -194,9 +195,12 @@ def find_higher_precision_supp_match(
                 cand_dec.quantize(quant, rounding=ROUND_HALF_UP) == tok_dec
                 or cand_dec.quantize(quant, rounding=ROUND_HALF_EVEN) == tok_dec
             ):
-                return cand_tok
+                matches.append((abs(cand_dec - tok_dec), cand_tok))
         except InvalidOperation:
             continue
+    if matches:
+        matches.sort(key=lambda x: (x[0], x[1]))
+        return matches[0][1]
     return None
 
 
@@ -251,16 +255,36 @@ def find_partial_count_drops(
                 chosen = changed if changed else locs
                 hunk_contexts.setdefault(tok, []).extend((ln, ctx) for ln, ctx, _ in chosen)
 
+    # Group total occurrences by relaxed_key so format-only rewrites (e.g. 0.0054 -> 5.4e-3)
+    # do not trigger false partial occurrence drops.
+    old_rk_counts: Counter[str] = Counter()
+    for t, ctxs in old_nums.items():
+        old_rk_counts[relaxed_key(t)] += len(ctxs)
+    new_rk_counts: Counter[str] = Counter()
+    for t, ctxs in new_nums.items():
+        new_rk_counts[relaxed_key(t)] += len(ctxs)
+    supp_rk_counts: Counter[str] = Counter()
+    for t, ctxs in supp_nums.items():
+        supp_rk_counts[relaxed_key(t)] += len(ctxs)
+    old_supp_rk_counts: Counter[str] | None = None
+    if old_supp_nums is not None:
+        old_supp_rk_counts = Counter()
+        for t, ctxs in old_supp_nums.items():
+            old_supp_rk_counts[relaxed_key(t)] += len(ctxs)
+
     drops = []
     for tok in sorted(set(old_nums) & set(new_nums)):
         c_old = len(old_nums[tok])
         c_new = len(new_nums[tok])
         if c_old <= c_new:
             continue
-        drop_n = c_old - c_new
+        rk = relaxed_key(tok)
+        if old_rk_counts[rk] <= new_rk_counts[rk]:
+            continue
+        drop_n = old_rk_counts[rk] - new_rk_counts[rk]
         supp_delta: int | None = None
-        if old_supp_nums is not None:
-            supp_delta = len(supp_nums.get(tok, [])) - len(old_supp_nums.get(tok, []))
+        if old_supp_rk_counts is not None:
+            supp_delta = supp_rk_counts[rk] - old_supp_rk_counts[rk]
             if drop_n <= max(0, supp_delta):
                 continue
         locs = hunk_contexts.get(tok, [])
@@ -269,7 +293,7 @@ def find_partial_count_drops(
             "token": tok,
             "old_count": c_old,
             "new_count": c_new,
-            "in_supp": tok in supp_nums,
+            "in_supp": (tok in supp_nums or supp_rk_counts[rk] > 0),
             "supp_delta": supp_delta,
             "line": line_no,
             "context": ctx,
@@ -343,14 +367,18 @@ def strip_methods_and_legends(text: str) -> str:
 
 def split_sentences(text: str) -> list[str]:
     sent_text = re.sub(
-        r"\b(Fig|Figs|Supplementary|Extended|al|vs|Dr|Prof|No|Eq|sp|subsp|var|cf|ca)\.",
+        r"\b(Fig|Figs|Supplementary|Supp|Extended|al|vs|Dr|Prof|No|Eq|Ref|Refs|Tab|Sec|vol|sp|subsp|var|cf|ca)\.",
         r"\1<DOT>",
         text,
     )
     sent_text = re.sub(r"\b(i\.e|e\.g|s\.d|s\.e\.m|n\.s)\.", lambda m: m.group(0).replace(".", "<DOT>"), sent_text, flags=re.IGNORECASE)
     sent_text = re.sub(r"(\*[A-Z])\.(\*?\s+\*?[a-z])", r"\1<DOT>\2", sent_text)
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
-    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9`*])", sent_text) if s.strip()]
+    raw_sents = [
+        s.strip()
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“])", sent_text)
+        if s.strip()
+    ]
     return [s.replace("<DOT>", ".") for s in raw_sents]
 
 
