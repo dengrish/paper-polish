@@ -113,10 +113,12 @@ should trigger ~0% edits.)
 
 ## Procedure
 
-1. **Snapshot the baseline.** Confirm the Main Text file (e.g. `draft.md`) and
-   its companion Supplementary file (e.g. `SUPPLEMENTARY.md`). If the workspace
-   is not clean in git, record or copy the pre-edit text before editing so Step
-   4 has an exact baseline.
+1. **Discover companions & snapshot the baseline.** If the user only names the
+   main draft (e.g. `draft.md`), automatically scan `<draft_dir>` (and any
+   `supplement*` / `si` subfolder) for sibling supplementary files
+   (`SUPPLEMENTARY*.md`, `SI*.md`, `supplement*.md`, `extended_data*.md`). If
+   the workspace is not clean in git, record or copy the pre-edit text before
+   editing so Step 4 has an exact baseline.
 2. **De-densify section by section.** Work through Results (and Abstract /
    Discussion only if parenthetically bloated) one subsection at a time using
    the Triage Rules. Keep a running list of every lifted sub-number grouped by

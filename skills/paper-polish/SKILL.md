@@ -61,14 +61,32 @@ small experimental update) never degrades an already-clean manuscript:
    Passes 1–3 prose edits to those updated sections while still running
    whole-document consistency checks (`sciwrite` Passes 4–5 and Pass 4 Layer A).
 
-## Inputs to Confirm Before Starting
+## Inputs & Automatic Companion Discovery
 
-- **Main draft file** (e.g. `draft.md`)
-- **Companion supplementary file(s)** (e.g. `SUPPLEMENTARY.md`), if any
-- **References file** (e.g. `REFERENCES.md`), if present
-- **Optional target journal / word budget** (e.g. *Nature* ~3,500–4,500w Main
-  Text, ≤250w Abstract; *Nature Comms* ~5,000w)
-- **Optional incremental scope** (if only specific sections were recently edited)
+The user only needs to provide the **main draft file** (e.g. `draft.md`). Before
+asking any questions, automatically inspect `<draft_dir>` (and any
+`<draft_dir>/supplement*` or `<draft_dir>/si` subfolder) to discover sibling
+files:
+
+- **Companion supplementary file(s)** (case-insensitive): `SUPPLEMENTARY*.md`,
+  `SI*.md`, `supplement*.md`, `extended_data*.md` (or `.tex` equivalents),
+  excluding `<draft_path>`. If multiple supplementary files exist (e.g. separate
+  notes and tables), pass **all** of them via repeated `--supp` flags to both
+  scripts.
+- **References file** (case-insensitive): `REFERENCES*.md`, `refs*.md`,
+  `bibliography*.md` (if present).
+- **Local verification / provenance helpers** (if present in `<draft_dir>` or a
+  sibling `src/` folder): e.g. `numbers.json`, `FIGURE_SPEC.md`, or
+  `verify_draft.py`.
+- **Optional user-supplied inputs:** target journal / word budget (e.g. *Nature*
+  ~3,500–4,500w Main Text, ≤250w Abstract) or incremental scope (specific
+  recently edited sections).
+
+Only pause to ask the user if multiple ambiguous supplementary files make the
+archival target unclear, or if no Supplement exists yet, Step 0 recommends
+`FULL` Pass 1, and it is ambiguous whether the user wants a standalone edit vs.
+creating `<draft_dir>/SUPPLEMENTARY.md`.
+
 - **Per-run checkpoint directory & baseline snapshots** (never hardcode a single
   `/tmp/paper_polish_*.md` path so concurrent runs cannot collide; because shell
   variables do **not** persist across separate command calls, print the created
@@ -77,11 +95,9 @@ small experimental update) never degrades an already-clean manuscript:
   ```bash
   PP_TMP=$(mktemp -d /tmp/paper_polish.XXXXXX)
   cp <draft_path> "$PP_TMP/baseline_draft.md"
-  if [ -n "<supp_path>" ] && [ -f "<supp_path>" ]; then
-    cp "<supp_path>" "$PP_TMP/baseline_supp.md"
-  else
-    touch "$PP_TMP/baseline_supp.md"
-  fi
+  mkdir -p "$PP_TMP/baseline_supp"
+  # Copy every discovered supplementary file (if any) preserving basename:
+  # cp <supp_path_1> <supp_path_2> "$PP_TMP/baseline_supp/"
   echo "RUN_TMP=$PP_TMP"
   ```
   If no companion Supplement exists yet and Step 0 recommends `FULL` Pass 1,
@@ -198,7 +214,8 @@ that the draft is already at fixed point. Otherwise, invoke a **fresh read-only
 diff audit only if subagent tools are unavailable). Because `research` runs in a
 workspace sandbox and may not have access to `<run_tmp>` under `/tmp`, generate
 the unified diffs yourself via `diff -u <run_tmp>/baseline_draft.md <draft_path>`
-(and `diff -u <run_tmp>/baseline_supp.md <supp_path>` if modified) and **paste
+(and `diff -u <run_tmp>/baseline_supp/<supp_name> <supp_path>`—or `/dev/null`
+for a newly created Supplement—for each modified supplementary file) and **paste
 the unified diff + Layer A outputs inline into the subagent prompt** (splitting
 by top-level section only if the manuscript exceeds ~15,000 words), alongside
 the workspace paths to the final `<draft_path>` and `<supp_path>`.

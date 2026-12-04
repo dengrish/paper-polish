@@ -54,13 +54,14 @@ cp -r skills/scidedense skills/paper-polish .agents/skills/
 ## Usage
 
 ### Via your coding/writing agent
+Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers in the same directory:
 ```text
-Run /paper-polish on draft.md with SUPPLEMENTARY.md and REFERENCES.md.
+Run /paper-polish on draft.md
 ```
 
 Or run `scidedense` standalone when a draft is already clean at the sentence level but overloaded with parenthetical statistics:
 ```text
-Run /scidedense on draft.md and archive relocated statistics in SUPPLEMENTARY.md.
+Run /scidedense on draft.md
 ```
 
 ### Standalone CLI Scripts
