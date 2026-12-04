@@ -408,21 +408,33 @@ def split_sentences(line: str) -> list[str]:
 
 
 _STRUCTURAL_ACR_RE = re.compile(
-    r"^(?:`[A-Za-z0-9_+\-\s]{1,18}`"
-    r"|(?:[A-Z][A-Za-z0-9\-+]{1,14}|[a-z]{1,4}[A-Z][A-Za-z0-9\-+]{0,12}|\d+-?[A-Z][A-Za-z0-9\-]{0,8}|aa|bp|nt|kb|Mb|Gb|s\.d\.|s\.e\.|s\.e\.m\.))$"
+    r"^(?:`[A-Za-z0-9_+\-.]{1,18}`"
+    r"|(?=[A-Za-z0-9\-+]*[A-Z][A-Za-z0-9\-+]*[A-Z])[A-Za-z][A-Za-z0-9\-+]{1,14}"
+    r"|[A-Za-z]{1,3}\d[A-Za-z0-9\-+]{0,6}"
+    r"|\d+-?[A-Z][A-Za-z0-9\-+]{0,8}"
+    r"|aa|bp|nt|kb|Mb|Gb|pp|s\.d\.|s\.e\.|s\.e\.m\.)$"
+)
+_XREF_ID_ITEM = r"(?:S?\d+(?:\.\d+)?[a-z]?(?![a-z])|[a-z](?![a-z]))"
+_XREF_HEAD_ITEM = r"S?\d+(?:\.\d+)?[a-z]?(?![a-z])"
+_XREF_ID_LIST = (
+    rf"{_XREF_HEAD_ITEM}(?:\s*[–\-]\s*{_XREF_ID_ITEM})?"
+    rf"(?:(?:,\s*(?:and\s+)?|\s+and\s+){_XREF_ID_ITEM}(?:\s*[–\-]\s*{_XREF_ID_ITEM})?)*"
 )
 _STRUCTURAL_XREF_PART = (
-    r"(?:see\s+)?(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
-    r"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+S?\d+[A-Za-z0-9,.\s–\-]*"
+    r"(?:see\s+)?(?:"
+    rf"(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
+    rf"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+{_XREF_ID_LIST}"
+    r"|(?:(?:Online|Supplementary|Supp\.?)\s+)?Methods\b"
+    r")"
 )
 _STRUCTURAL_XREF_RE = re.compile(
-    rf"^{_STRUCTURAL_XREF_PART}(?:[,;]\s*(?:and\s+)?{_STRUCTURAL_XREF_PART})*$",
+    rf"^{_STRUCTURAL_XREF_PART}(?:(?:[,;]\s*(?:and\s+)?|\s+and\s+){_STRUCTURAL_XREF_PART})*$",
     re.IGNORECASE,
 )
 
 
 def is_structural_paren(inner: str) -> bool:
-    """Return True for pure acronym/symbol definitions `(VIRE)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
+    """Return True for pure acronym/symbol definitions `(RBS)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
     s = inner.strip()
     if not s or not re.search(r"[A-Za-z]", s):
         return False

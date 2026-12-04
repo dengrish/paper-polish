@@ -151,8 +151,8 @@ invoke a **fresh read-only `research` subagent** (fallback: inline paragraph dif
 audit if subagents are unavailable):
 - Generate the word diff yourself (`git diff --no-index -U0 --word-diff=plain "<run_tmp>/baseline_draft.md" "<draft_path>" || true`, plus each modified Supplement using `/dev/null` for new files).
 - Paste the diff + verbatim Layer A outputs (`WARNING`s, `unaccounted`,
-  `added_or_mutated`, `partial_count_drops`, `archived_in_supp_rounded`) inline
-  if `<= 40 KB` (else split by section). Pass workspace paths to draft,
+  `added_or_mutated`, `partial_count_drops`, preexisting `archived_in_supp` and
+  `archived_in_supp_rounded` snippets) inline if `<= 40 KB` (else split by section). Pass workspace paths to draft,
   Supplement, refs, and provenance files to cross-check Notes, Legends, and Tables.
 
 Audit every changed paragraph on 7 points:
@@ -171,7 +171,7 @@ churn to revert, or skill regression), or **`MINOR`**.
 
 #### Fix, Revert & Re-Verify (Max 2 Iterations)
 Before applying Pass 4 patches, confirm the draft has not changed externally
-since Layer A ran (e.g. via `sha256sum`); if it changed, stop and report rather
+since Layer A ran (e.g. via `shasum -a 256` / `sha256sum`); if it changed, stop and report rather
 than patching a stale diff. Fix every `BLOCKER`/`MAJOR` (revert over-trimmed/churned
 hunks to baseline), re-run Layer A, and re-check patched hunks in Layer B (max
 **2 iterations**; surface remaining ambiguities concisely), then run
@@ -180,5 +180,5 @@ hunks to baseline), re-run Layer A, and re-check patched hunks in Layer B (max
 ## Final Report Format
 
 One table comparing **Baseline -> After Pass 1 -> Final**: Pre-Flight scopes,
-body/full words, body parentheticals (total & per-sentence), max sentence
+body/full words, body parentheticals (content/total & per-sentence), max sentence
 (`>60w`), unique numeric tokens, and Layer A/B verdicts (fixes, reverts, Pass-5 fixes).

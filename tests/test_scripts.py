@@ -1428,6 +1428,68 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertIn("~ 0.982", r.stdout)
             self.assertIn("supp: ...Code 15 collapsed", r.stdout)
 
+    def test_v123_structural_paren_strictness_linear_time_and_json_delta(self):
+        import time
+
+        # 1. Pure xrefs (including `and` joins, multi-panel lists, and bare Methods) stay structural,
+        #    while mixed xref+stat parens, plain Title-Case words, and multi-word backtick strings stay content.
+        for structural in [
+            "Fig. 1a",
+            "Fig. 2c,d; Supplementary Tables 10, 17; Supplementary Note 2",
+            "Fig. 2c and Supplementary Table 4",
+            "Fig. 4c, Supplementary Table 12, and Supplementary Note 8",
+            "Extended Data Fig. 6a–d; Supplementary Note 9",
+            "Online Methods",
+            "Methods",
+            "RBS",
+            "caQTLs",
+            "1-TM",
+            "B0",
+            "`dLL`",
+        ]:
+            self.assertTrue(ci.is_structural_paren(structural), msg=structural)
+            self.assertTrue(an.is_structural_paren(structural), msg=structural)
+
+        for content in [
+            "Fig. 1a, 450 samples across 12 cohorts",
+            "Table 1, B0 0.760 vs ChromBPNet 0.664",
+            "Extended Data Fig. 1a, 19,128 rows, 137 positives",
+            "Supplementary Table 21, 96.5 pct concordance, 799 clean peaks",
+            "European",
+            "Unmatched",
+            "Borzoi-4",
+            "`500 samples`",
+        ]:
+            self.assertFalse(ci.is_structural_paren(content), msg=content)
+            self.assertFalse(an.is_structural_paren(content), msg=content)
+
+        # 2. Linear-time guard: repeated `, Fig. N` ending in a non-xref stat must NOT backtrack exponentially.
+        for adv in [
+            ", ".join(f"Fig. {i}" for i in range(1, 51)) + "; P = 0.05",
+            "Fig. 1" + ", a" * 50 + "; P = 0.05",
+        ]:
+            t0 = time.perf_counter()
+            self.assertFalse(ci.is_structural_paren(adv))
+            self.assertFalse(an.is_structural_paren(adv))
+            self.assertLess(time.perf_counter() - t0, 0.2, msg=adv[:40])
+
+        # 3. `audit_numbers.py --json` includes `content_parentheticals` and `body_content_parentheticals` in `delta`.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_f = td / "old.md"
+            new_f = td / "new.md"
+            old_f.write_text("## Results\n\nRate rose (RBS) across cohorts (15.9%; Fig. 1a).\n")
+            new_f.write_text("## Results\n\nRate rose (RBS) across cohorts (Fig. 1a).\n")
+            r = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--json", "--old", str(old_f), "--new", str(new_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            delta = json.loads(r.stdout)["delta"]
+            self.assertEqual(delta["content_parentheticals"], -1)
+            self.assertEqual(delta["body_content_parentheticals"], -1)
+            self.assertEqual(delta["body_parentheticals"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -709,21 +709,33 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
 
 
 _STRUCTURAL_ACR_RE = re.compile(
-    r"^(?:`[A-Za-z0-9_+\-\s]{1,18}`"
-    r"|(?:[A-Z][A-Za-z0-9\-+]{1,14}|[a-z]{1,4}[A-Z][A-Za-z0-9\-+]{0,12}|\d+-?[A-Z][A-Za-z0-9\-]{0,8}|aa|bp|nt|kb|Mb|Gb|s\.d\.|s\.e\.|s\.e\.m\.))$"
+    r"^(?:`[A-Za-z0-9_+\-.]{1,18}`"
+    r"|(?=[A-Za-z0-9\-+]*[A-Z][A-Za-z0-9\-+]*[A-Z])[A-Za-z][A-Za-z0-9\-+]{1,14}"
+    r"|[A-Za-z]{1,3}\d[A-Za-z0-9\-+]{0,6}"
+    r"|\d+-?[A-Z][A-Za-z0-9\-+]{0,8}"
+    r"|aa|bp|nt|kb|Mb|Gb|pp|s\.d\.|s\.e\.|s\.e\.m\.)$"
+)
+_XREF_ID_ITEM = r"(?:S?\d+(?:\.\d+)?[a-z]?(?![a-z])|[a-z](?![a-z]))"
+_XREF_HEAD_ITEM = r"S?\d+(?:\.\d+)?[a-z]?(?![a-z])"
+_XREF_ID_LIST = (
+    rf"{_XREF_HEAD_ITEM}(?:\s*[–\-]\s*{_XREF_ID_ITEM})?"
+    rf"(?:(?:,\s*(?:and\s+)?|\s+and\s+){_XREF_ID_ITEM}(?:\s*[–\-]\s*{_XREF_ID_ITEM})?)*"
 )
 _STRUCTURAL_XREF_PART = (
-    r"(?:see\s+)?(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
-    r"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+S?\d+[A-Za-z0-9,.\s–\-]*"
+    r"(?:see\s+)?(?:"
+    rf"(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?"
+    rf"(?:Figs?\.?|Figures?|Tables?|Notes?|Data|Methods|Section|Refs?\.?)\s+{_XREF_ID_LIST}"
+    r"|(?:(?:Online|Supplementary|Supp\.?)\s+)?Methods\b"
+    r")"
 )
 _STRUCTURAL_XREF_RE = re.compile(
-    rf"^{_STRUCTURAL_XREF_PART}(?:[,;]\s*(?:and\s+)?{_STRUCTURAL_XREF_PART})*$",
+    rf"^{_STRUCTURAL_XREF_PART}(?:(?:[,;]\s*(?:and\s+)?|\s+and\s+){_STRUCTURAL_XREF_PART})*$",
     re.IGNORECASE,
 )
 
 
 def is_structural_paren(inner: str) -> bool:
-    """Return True for pure acronym/symbol definitions `(VIRE)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
+    """Return True for pure acronym/symbol definitions `(RBS)`/`(`dLL`)` or pure Fig/Table/Note pointers `(Fig. 1a)`."""
     s = inner.strip()
     if not s or not re.search(r"[A-Za-z]", s):
         return False
@@ -874,7 +886,9 @@ def main() -> int:
             "words": new_metrics["words"] - old_metrics["words"],
             "body_words": new_body_metrics["words"] - old_body_metrics["words"],
             "parentheticals": new_metrics["parentheticals"] - old_metrics["parentheticals"],
+            "content_parentheticals": new_metrics["content_parentheticals"] - old_metrics["content_parentheticals"],
             "body_parentheticals": new_body_metrics["parentheticals"] - old_body_metrics["parentheticals"],
+            "body_content_parentheticals": new_body_metrics["content_parentheticals"] - old_body_metrics["content_parentheticals"],
             "unique_numeric_tokens": len(new_nums) - len(old_nums),
         },
         "conservation": {
@@ -900,11 +914,10 @@ def main() -> int:
         bb, ba = report["body_before"], report["body_after"]
         print("=== Density Summary ===")
         print(f"Body words (excl. Methods/Legends): {bb['words']:,} -> {ba['words']:,} ({d['body_words']:+,})")
-        c_delta = ba["content_parentheticals"] - bb["content_parentheticals"]
         print(
             f"Body parentheticals (content/tot):  "
             f"{bb['content_parentheticals']}/{bb['parentheticals']} -> "
-            f"{ba['content_parentheticals']}/{ba['parentheticals']} ({c_delta:+d}/{d['body_parentheticals']:+d})"
+            f"{ba['content_parentheticals']}/{ba['parentheticals']} ({d['body_content_parentheticals']:+d}/{d['body_parentheticals']:+d})"
         )
         print(f"Body max sentence (>60w):           {bb['max_sentence_words']}w ({bb['sentences_gt_60w']}) -> {ba['max_sentence_words']}w ({ba['sentences_gt_60w']})")
         print(f"Full file words:                    {b['words']:,} -> {a['words']:,} ({d['words']:+,})")

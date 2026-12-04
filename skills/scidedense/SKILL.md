@@ -30,10 +30,9 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
    Never collapse distinct thresholds, estimators, or tests under one shared
    modifier or `(*P* = ...)` / `[CI]`, and never replace a concrete contrast
    with vague filler that drops the comparator. Relocate Rule-2 stats or split
-   sentences cleanly—never cosmetically unwrap Rule-1 parentheticals (e.g.
-   `(0/74)`, `(−25.56 bp)`, `(0/15)`, `(14/16 clades)`) into inline prose or
-   invent ranking/glue adjectives (`led by`, `approaching`) just to lower paren
-   counts.
+   sentences cleanly—never cosmetically unwrap Rule-1 parentheticals into inline
+   prose or invent ranking/glue adjectives (`led by`, `approaching`) just to
+   lower paren counts.
 3. **Preserve voice, acronyms, en dashes, spelling, and citations.** Do not add
    em dashes, AI staging, passive clutter, or `>60w` sentences; keep en dashes
    (`–`) and existing UK/US spelling. If a relocated parenthetical holds an
@@ -56,7 +55,7 @@ Evaluate each parenthetical and numeric expression in Main Text in order:
   `18 of 20 vs. 5 of 20`).
 - **Falsification, caveats, and null bounds** (`0 of 12`, `*P* = 0.41 NS`,
   borderline *P*-values in `0.05–0.10`, primary-threshold null *P*-values,
-  sub-chance failure ranges, per-unit caveats such as per-phage medians,
+  sub-chance failure ranges, per-unit caveats such as per-sample medians,
   headline range endpoints, borderline 95% CI without *P*, selection baselines,
   scope/protocol qualifiers).
 - **One explicit pointer** per de-densified paragraph to the exact Supplementary
@@ -91,7 +90,7 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
 - **Overlong stat-heavy sentence:** `> 60` words due to embedded secondary
   numbers/cutoffs, or forcing two pauses when read aloud.
 
-**Stopping rule:** Once a paragraph has `≤ 2` parentheticals and `≤ 2` *P*-values
+**Stopping rule:** Once a paragraph has `≤ 2` content parentheticals and `≤ 2` *P*-values
 per sentence, `0` sentences `> 60w`, and only Rule-1 Keep numbers left, stop.
 
 ## Procedure
