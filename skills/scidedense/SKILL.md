@@ -190,11 +190,12 @@ qualitative sentences pointing to the Supplement.
    edits are approved if untracked or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
    Results (and Abstract/Discussion only if bloated or included in the approved
-   Focus Plan), skipping legends, `:::figure` divs, tables, and Methods unless
-   explicitly approved in the plan. In Standard mode, edit only triggered
-   paragraphs; in Focus mode, execute the approved per-section plan—never
-   full-file `write_file`. Keep at most one Supplement pointer per de-densified
-   paragraph and track lifted values by subsection.
+   Focus Plan), leaving figure legends and `:::figure` divs untouched (log
+   panel/figure moves as advisory items for a separate figure-regeneration step)
+   and skipping tables/Methods unless explicitly asked. In Standard mode, edit
+   only triggered paragraphs; in Focus mode, execute the approved per-section
+   plan—never full-file `write_file`. Keep at most one Supplement pointer per
+   de-densified paragraph and track lifted values by subsection.
 3. **Archive preserving sequential Note order.**
    - *Section-mapped Supplement (`Supplementary Notes 1..N`):* Check which lifted
      tokens already exist in Notes/Tables and append only missing values into the
