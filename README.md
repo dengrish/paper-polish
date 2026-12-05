@@ -4,7 +4,7 @@ Agent skills and deterministic audit scripts for **lossless, idempotent editoria
 
 This repository provides two complementary skills designed to work alongside [`sciwrite`](https://github.com/labarba/sciwrite) and [`humanizer`](https://github.com/blader/humanizer):
 
-1. **`scidedense`** (`skills/scidedense/`) — Losslessly de-densifies statistically crowded Results prose to top-journal readability (*Nature* / *Science* / *Cell* cadence) in **standard** mode (relocating secondary parenthetical numbers, parallel replicates, and auxiliary thresholds) or opt-in **`focus`** mode (anchoring each Results subsection on 1–2 core quantified results while summarizing supporting/sensitivity analyses qualitatively with exact Supplement pointers), verifying **100% numeric conservation** programmatically.
+1. **`scidedense`** (`skills/scidedense/`) — Losslessly de-densifies and rebalances statistically crowded Results prose to top-journal readability (*Nature* / *Science* / *Cell* cadence) in **standard** mode (relocating secondary parenthetical numbers, parallel replicates, and auxiliary thresholds) or opt-in **`focus`** mode (anchoring each Results subsection on 1–2 core quantified results via an approved per-section plan covering demotions to the Supplement, promotions/restorations from the Supplement when findings strengthen or a section grows thin, cross-section swaps, and figure impact), verifying **100% numeric conservation** programmatically.
 2. **`paper-polish`** (`skills/paper-polish/`) — A 4-pass idempotent orchestrator that runs pre-flight readiness triage, `scidedense`, `sciwrite`, `humanizer`, and a two-layer **Pass 4 adversarial integrity & anti-churn review** (deterministic script checks + fresh-context diff audit) so passes never collide, no claim/number/citation/acronym silently breaks, and repeated runs on an already-polished draft converge cleanly without downgrades.
 
 ## Why separate skills instead of one merged prompt?
@@ -52,7 +52,7 @@ cp -r skills/scidedense skills/paper-polish .agents/skills/
 ## Usage
 
 ### Via your coding/writing agent
-Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers, runs Step 0 Pre-Flight, presents the density metrics and recommended scope (**Standard** vs. **Focus** mode), and asks how you want to proceed before making edits (skipping the prompt if you specify a mode upfront). In **Focus mode**, it lays out a **per-section plan** (what stays quantified, what moves or promotes with rationale, and how Main/Extended Data/Supplementary figures are affected) for your approval before editing:
+Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers, runs Step 0 Pre-Flight, presents the density metrics and recommended scope (**Standard** vs. **Focus** mode), and asks how you want to proceed before making edits (skipping the prompt if you specify a mode upfront). In **Focus mode**, it lays out a **per-section plan** (what stays quantified, what moves to Supplement, what promotes/restores from Supplement when a result strengthens or a section is too thin, any cross-section swaps with rationale, and how Main/Extended Data/Supplementary figures are affected) for your approval before editing:
 ```text
 Run /paper-polish on draft.md
 ```

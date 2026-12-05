@@ -1,14 +1,15 @@
 ---
 name: scidedense
 description: >-
-  Losslessly de-densifies data-heavy scientific manuscripts (especially Results
-  sections) to top-journal readability (Nature / Science / Cell cadence) without
-  losing any claim, control, mechanism, or statistic. Supports sentence-level
-  standard mode (relocating secondary parentheticals and replicate splits) and
-  story-first focus mode (anchoring each Results subsection on 1–2 core
-  quantified results while summarizing supporting/sensitivity analyses
-  qualitatively with exact Supplement pointers), verifying 100% numeric
-  conservation via a programmatic token diff.
+  Losslessly de-densifies and rebalances data-heavy scientific manuscripts
+  (especially Results sections) to top-journal readability (Nature / Science /
+  Cell cadence) without losing any claim, control, mechanism, or statistic.
+  Supports sentence-level standard mode (relocating secondary parentheticals and
+  replicate splits) and story-first focus mode (anchoring each Results
+  subsection on 1–2 core quantified results via a per-section plan covering
+  demotions to the Supplement, promotions/restorations from the Supplement when
+  results strengthen or a section grows thin, cross-section swaps, and figure
+  impact), verifying 100% numeric conservation via a programmatic token diff.
 ---
 
 # Lossless Scientific De-Densification
@@ -29,9 +30,9 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
      edits (skip the pause only if the user already gave a section plan or
      explicitly requested autonomous execution), read the Results subsections,
      companion Supplement(s), and **Figure Legends / `FIGURE_SPEC.md`** and lay
-     out a concise plan for **each Results subsection** (marking already-lean
-     subsections `≤ 4.5` nums/sent as *"already lean — leave untouched"* unless
-     promoting a Supplement finding):
+     out a concise plan for **each Results subsection** (marking balanced
+     subsections as *"already balanced — leave untouched"* unless a promotion,
+     thin-section restoration, or cross-section swap improves them):
      - **Keep quantified (1–2 Core Headline Results):** the core findings (kept
        with full Rule-1 numbers) and their linked Main Figure panels.
      - **Propose moving to Supplement (what + target Note/Table + why):** each
@@ -39,28 +40,38 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        is secondary to the subsection's story, and the **1-sentence qualitative
        takeaway** (direction, null/`NS` status, scope/caveat, exact Supplement
        pointer) that stays in Main Text.
-     - **Propose promoting from Supplement (if any + why):** any high-impact
-       finding buried in the Supplement (e.g. external replication or decisive
-       orthogonal validation) worth elevating into Main Text (promoted values
-       appear in `added_or_mutated` tagged `[in supp]` or `[in supp (higher: ...)]`
-       and must match the Supplement). Flag any **Abstract / Discussion**
-       sentence whose headline emphasis should be updated to match promoted or
-       demoted results.
+     - **Propose promoting / restoring from Supplement (if any + why):** flag
+       any Supplement result that should move (back) into Main Text—either
+       because **(a) a Results subsection became too thin** (`< 1–2` quantified
+       core results after a main finding was refuted, weakened, removed, or
+       over-trimmed) or **(b) a Supplementary finding grew stronger/decisive**
+       (e.g. after additional analyses, external replication, or orthogonal
+       validation). Promoted values appear in `added_or_mutated` tagged
+       `[in supp]` or `[in supp (higher: ...)]` and must match the Supplement.
+       Flag any **Abstract / Discussion** sentence whose headline emphasis
+       should be updated to match promoted or demoted results.
+     - **Propose moving or swapping across Results subsections (if warranted +
+       why):** flag when a result fits another subsection's narrative or Main
+       Figure better, or when swapping a secondary analysis in a crowded
+       subsection with a stronger result in another subsection gives both a
+       cleaner 1–2 core-result arc—explicitly noting any downstream shift in
+       **Figure/Table/Supplementary Note order, citation order, or acronym
+       first-definition placement**.
      - **Figure & display-item impact:** apply **Main-Figure gravity**—any
        analysis occupying a dedicated Main Figure panel (`Fig. Xc`) defaults to
        staying anchored in Main Text (either as a Core Headline Result or with a
        crisp qualitative panel walkthrough pointing to `Fig. Xc` and the matching
        Supplementary Note). If a Main Figure panel only illustrates a secondary
-       sensitivity/ablation, log it as an **advisory candidate for a separate
-       figure-regeneration step** (moving to Extended Data / Supplementary
-       Figures, with rationale)—do not edit figure files, panel numbering, or
-       legends during the prose pass, so text never desyncs from `.pdf`/`.png`
-       figures. For promoted findings, note the supporting Supplementary/Extended
-       Data Figure or Table (and whether a panel is a candidate to promote into
-       a Main Figure). Keep every existing `Figure`, `Table`, `Supplementary
-       Table`, and `Supplementary Fig.` citation in Main Text until figures are
-       regenerated (journals require all display items to be cited in Main Text,
-       and Pass 4 blocks dropped refs).
+       sensitivity/ablation, or if a cross-section swap shifts sequential Figure
+       or Supplementary Note order, log it as an **advisory action item for a
+       separate figure-regeneration step** (with rationale)—do not edit figure
+       files, panel numbering, or legends during the prose pass, so text never
+       desyncs from `.pdf`/`.png` figures. For promoted findings, note the
+       supporting Supplementary/Extended Data Figure or Table (and whether a
+       panel is a candidate to promote into a Main Figure). Keep every existing
+       `Figure`, `Table`, `Supplementary Table`, and `Supplementary Fig.`
+       citation in Main Text until figures are regenerated (journals require all
+       display items to be cited in Main Text, and Pass 4 blocks dropped refs).
   2. **Same lossless & verifier guarantees:** Every relocated supporting
      analysis preserves its qualitative control/caveat in Main Text and must
      pass `audit_numbers.py` (`0` unaccounted numbers). If a local verifier pins
@@ -84,11 +95,11 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
    lower paren counts.
 3. **Preserve voice, acronyms, en dashes, spelling, and citations.** Do not add
    em dashes, AI staging, passive clutter, or `>60w` sentences; keep en dashes
-   (`–`) and existing UK/US spelling. If a relocated parenthetical holds an
-   acronym's **first expansion**, move that expansion to its first remaining
-   Main-Text occurrence, and do not strip shorthand/backticked symbols still
-   referenced in Figure Legends. Keep inline citations attached to the remaining
-   sentence so citation order stays unbroken.
+   (`–`) and existing UK/US spelling. If a relocated, promoted, or swapped
+   paragraph shifts an acronym's **first expansion**, move that expansion to its
+   new earliest Main-Text occurrence, and do not strip shorthand/backticked
+   symbols still referenced in Figure Legends. Keep inline citations attached
+   and flag any citation-order shift introduced by cross-section swaps.
 4. **Idempotency.** Edit only on absolute density triggers (or subsection numeric
    overload in `focus` mode)—never a percentage cut quota. Never relocate Rule-1
    Keep numbers (all claims in standard mode; the 1–2 Core Headline Results per
@@ -159,11 +170,12 @@ qualitative sentences pointing to the Supplement.
    `SI*.md`, `supplement*.md`, `extended_data*.md` (plus `FIGURE_SPEC.md` or
    figure legends). Run density triage, present the metrics + recommendation
    (`Standard` vs. `Focus`), and wait for the user's choice (unless already
-   specified upfront). If **`Focus` mode** is chosen, inspect the crowded Results
+   specified upfront). If **`Focus` mode** is chosen, inspect all Results
    subsections, Supplement, and Figure Legends, present the **per-section Focus
-   Plan** (what stays, what moves/promotes and why, and figure/panel impact), and
-   wait for approval before editing. Save a baseline copy once edits are approved
-   if untracked or git is dirty.
+   Plan** (what stays, what moves to Supplement, what promotes/restores from
+   Supplement, any cross-section swaps with rationale, and figure/Note/citation
+   impact), and wait for approval before editing. Save a baseline copy once
+   edits are approved if untracked or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
    Results (and Abstract/Discussion only if bloated), skipping legends,
    `:::figure` divs, tables, and Methods unless explicitly approved in the plan.
@@ -194,10 +206,10 @@ qualitative sentences pointing to the Supplement.
    or archive every real dropped statistic (omit only verifiable arithmetic
    duplicates or rounding equivalents like `100.0%` -> `100%`), confirm `0`
    typos/sign/unit flips in `added_or_mutated` (in `focus` mode, entries tagged
-   `[in supp]` are valid only when intentionally promoted verbatim from the
-   Supplement), and re-run until clean.
+   `[in supp]` or `[in supp (higher: ...)]` are valid only when intentionally
+   promoted from the Supplement), and re-run until clean.
 6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words,
    parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`),
    unique numeric tokens, max sentence length (`>60w` count) before -> after,
-   and conservation verdict (relocated, promoted if any, arithmetic duplicates,
-   `0` unintended losses).
+   and conservation verdict (relocated, promoted/restored or swapped across
+   sections if any, arithmetic duplicates, `0` unintended losses).
