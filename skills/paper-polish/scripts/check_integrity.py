@@ -441,10 +441,41 @@ def is_structural_paren(inner: str) -> bool:
     return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
 
 
+_INLINE_NUM_RE = re.compile(
+    r"(?<![A-Za-z_])\d+(?:,\d{3})*(?:\.\d+)?"
+    r"(?:\s*[×xX]\s*10(?:\^?[−\-+]?\d+|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+))?"
+)
+_INLINE_XREF_RE = re.compile(_STRUCTURAL_XREF_PART, re.IGNORECASE)
+
+
+def _count_inline_numbers(s: str) -> int:
+    """Count inline numeric tokens in a sentence (excluding pure structural xrefs and HTML tags)."""
+    plain = HTML_INLINE_TAG_RE.sub("", s)
+    plain = _INLINE_XREF_RE.sub(" ", plain)
+    return len(_INLINE_NUM_RE.findall(plain))
+
+
+def _heading_map(text: str) -> list[tuple[int, str]]:
+    """Return sorted (1-based line, heading_title) pairs for H1-H3 headings outside code fences."""
+    clean = strip_yaml_frontmatter(text)
+    out: list[tuple[int, str]] = []
+    fence_char: str | None = None
+    for idx, ln in enumerate(clean.splitlines(), 1):
+        is_fence, fence_char = _fence_toggle(ln.strip(), fence_char)
+        if is_fence or fence_char is not None:
+            continue
+        m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
+        if m:
+            out.append((idx, _clean_heading_text(m.group(2))))
+    return out
+
+
 def compute_density(text: str) -> dict:
     lines = body_lines_with_numbers(text)
+    headings = _heading_map(text)
     total_words = 0
     total_sents = 0
+    total_nums = 0
     total_parens = 0
     content_parens = 0
     max_len = 0
@@ -454,19 +485,31 @@ def compute_density(text: str) -> dict:
     sents_3plus_parens = 0
     sents_4plus_parens = 0
     sents_3plus_pvals = 0
+    sec_stats: dict[tuple[int, str], dict] = {}
+    h_idx = 0
 
     for line_no, ln in lines:
+        while h_idx + 1 < len(headings) and headings[h_idx + 1][0] <= line_no:
+            h_idx += 1
+        sec_key = headings[h_idx] if (headings and headings[h_idx][0] <= line_no) else (1, "(preamble)")
+        st = sec_stats.setdefault(sec_key, {"words": 0, "sents": 0, "nums": 0, "parens": 0})
         clean_ln = BARE_URL_RE.sub(" ", MD_LINK_TEXT_RE.sub(r"\1", ln))
         for s in split_sentences(clean_ln):
             total_sents += 1
             w = count_words(s)
+            n_cnt = _count_inline_numbers(s)
             all_p = re.findall(r"\(([^)]*)\)", s)
             p_all = len(all_p)
             p_cnt = sum(1 for inner in all_p if not is_structural_paren(inner))
             pv_cnt = len(PVAL_RE.findall(s))
             total_words += w
+            total_nums += n_cnt
             total_parens += p_all
             content_parens += p_cnt
+            st["words"] += w
+            st["sents"] += 1
+            st["nums"] += n_cnt
+            st["parens"] += p_cnt
             if w > max_len:
                 max_len = w
             if pv_cnt > max_pvals:
@@ -491,9 +534,27 @@ def compute_density(text: str) -> dict:
 
     mean_w = round(total_words / max(total_sents, 1), 1)
     parens_per_s = round(content_parens / max(total_sents, 1), 2)
+    nums_per_s = round(total_nums / max(total_sents, 1), 2)
+    crowded_sections = []
+    for (s_line, s_title), st in sorted(sec_stats.items()):
+        if st["sents"] >= 5 and not re.match(r"^abstract\b", s_title, re.IGNORECASE):
+            nps = round(st["nums"] / st["sents"], 2)
+            pps = round(st["parens"] / st["sents"], 2)
+            if nps > 4.5:
+                crowded_sections.append({
+                    "line": s_line,
+                    "heading": s_title,
+                    "words": st["words"],
+                    "sentences": st["sents"],
+                    "numbers": st["nums"],
+                    "numbers_per_sentence": nps,
+                    "parens_per_sentence": pps,
+                })
     return {
         "body_words": total_words,
         "body_sentences": total_sents,
+        "body_numbers": total_nums,
+        "numbers_per_sentence": nums_per_s,
         "mean_sentence_words": mean_w,
         "body_max_sentence_words": max_len,
         "body_sentences_gt_60w": gt60,
@@ -505,6 +566,7 @@ def compute_density(text: str) -> dict:
         "sents_3plus_pvals": sents_3plus_pvals,
         "max_pvals_in_sentence": max_pvals,
         "dense_trigger_sentences": dense_sents,
+        "crowded_sections": crowded_sections,
     }
 
 
@@ -1209,10 +1271,21 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
     else:
         p3 = "SURGICAL_OR_SKIP (0 em-dashes, 0 regex AI-tell hits; scan body for structural tells on first polish, or touched paragraphs only on repeat runs)"
 
+    crowded = d.get("crowded_sections", [])
+    if d.get("numbers_per_sentence", 0.0) > 4.5 or crowded:
+        focus_adv = (
+            f"CONSIDER focus mode ({d['numbers_per_sentence']} nums/sent overall; "
+            f"{len(crowded)} crowded section(s) >4.5 nums/sent — anchor each subsection on "
+            f"1-2 core results and move supporting analyses to Supplement)"
+        )
+    else:
+        focus_adv = None
+
     return {
         "pass1_scidedense": p1,
         "pass2_sciwrite": p2,
         "pass3_humanizer": p3,
+        "focus_mode_advisory": focus_adv,
     }
 
 
@@ -1327,7 +1400,7 @@ def main() -> int:
         d = hyg["density"]
         hdr = "Pre-Flight Readiness" if args.preflight else f"Layer-A Integrity Verdict: {verdict}"
         print(f"=== {hdr} ===")
-        print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])})")
+        print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])}) | {d['body_numbers']} nums ({d['numbers_per_sentence']}/sent)")
         print(f"            {d['content_parens']} content parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}; {d['total_parens']} total) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
         print(f"Citations:  {cites['old_unique']} -> {cites['new_unique']} unique ({cites['new_total_mentions']} mentions)"
               + (f" | refs={cites['refs_total']}" if cites["refs_total"] is not None else ""))
@@ -1347,6 +1420,16 @@ def main() -> int:
             print(f"  Pass 1 (scidedense): {recs['pass1_scidedense']}")
             print(f"  Pass 2 (sciwrite):   {recs['pass2_sciwrite']}")
             print(f"  Pass 3 (humanizer):  {recs['pass3_humanizer']}")
+            if recs.get("focus_mode_advisory"):
+                print(f"  Focus mode:          {recs['focus_mode_advisory']}")
+            if d.get("crowded_sections"):
+                print(f"\nHigh Numeric-Density Sections (>4.5 nums/sent; {len(d['crowded_sections'])} total):")
+                for sec in d["crowded_sections"]:
+                    print(
+                        f"  - L{sec['line']:3d} {sec['heading'][:55]}: "
+                        f"{sec['words']}w, {sec['sentences']} sents, {sec['numbers']} nums "
+                        f"({sec['numbers_per_sentence']}/sent), {sec['parens_per_sentence']} parens/sent"
+                    )
             if d["dense_trigger_sentences"]:
                 limit = None if args.show_all else 20
                 shown = d["dense_trigger_sentences"][:limit]

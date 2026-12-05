@@ -19,6 +19,33 @@ Redistribute statistical density across Main Text, Supplementary Notes/Tables,
 Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
 **zero loss of scientific claims, controls, or numbers**.
 
+## Modes: Standard vs. Focus (Story-First Section Refocusing)
+
+- **Standard mode (default):** Sentence-level de-densification. Relocates
+  Rule-2 secondary parentheticals, parallel replicates, and auxiliary sub-counts
+  from triggered paragraphs while keeping Rule-1 numbers for every existing
+  claim. Safe and idempotent on repeat passes.
+- **Focus mode (opt-in, story-first):** Use when the user asks to refocus
+  Results subsections on **1–2 core results** and move supporting analyses to
+  the Supplement, or when Pre-Flight flags high inline numeric density
+  (`> 4.5` numbers/sentence across body prose or a Results subsection):
+  1. **Subsection triage before editing:** For each Results subsection, list
+     **(a) 1–2 Core Headline Results** (these keep full Rule-1 numbers alongside
+     the main figure walkthrough) and **(b) Supporting / Sensitivity / Ablation
+     Analyses** (keep a concise **1-sentence qualitative takeaway** stating
+     direction, null/`NS` status, scope/caveat, and an exact Supplementary
+     Note/Table pointer; relocate their full numbers, CIs, *P*-values, and
+     subgroup splits losslessly into the matching Supplementary Note).
+  2. **Two-way check (promote when warranted):** If a major finding (e.g. an
+     independent external replication or decisive orthogonal validation) sits
+     buried in the Supplement while an auxiliary sensitivity crowds Main Text,
+     flag or promote it during subsection triage.
+  3. **Same lossless & verifier guarantees:** Every relocated supporting
+     analysis still preserves its qualitative control/caveat in Main Text and
+     must pass `audit_numbers.py` (`0` unaccounted numbers). If a local
+     verifier pins relocated secondary numbers to the main draft, re-bind those
+     secondary anchors to the Supplement rather than leaving Main Text crowded.
+
 ## Hard Invariants
 
 1. **Zero dropped claims, controls, or caveats.** Every finding, negative
@@ -89,9 +116,16 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
 - **Stacked *P*-values:** `≥ 3` *P*-values or parallel replicate stats in one sentence.
 - **Overlong stat-heavy sentence:** `> 60` words due to embedded secondary
   numbers/cutoffs, or forcing two pauses when read aloud.
+- **Section numeric overload (advisory trigger for `focus` mode):** body prose
+  or a Results subsection (`≥ 5` sentences) averages **`> 4.5` inline numbers
+  per sentence** even when individual sentences stay `≤ 60w` and `≤ 2` *P*-values.
 
-**Stopping rule:** Once a paragraph has `≤ 2` content parentheticals and `≤ 2` *P*-values
-per sentence, `0` sentences `> 60w`, and only Rule-1 Keep numbers left, stop.
+**Stopping rule:** In standard mode, stop once a paragraph has `≤ 2` content
+parentheticals and `≤ 2` *P*-values per sentence, `0` sentences `> 60w`, and
+only Rule-1 Keep numbers left. In `focus` mode, stop once each Results
+subsection anchors on 1–2 quantified core results (`~2.5–4.0` numbers/sentence,
+`≤ 1.0` content paren/sentence) with supporting analyses summarized in crisp
+qualitative sentences pointing to the Supplement.
 
 ## Procedure
 

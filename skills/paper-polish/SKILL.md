@@ -73,8 +73,9 @@ python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
 Use `Recommended Pass Scope` to configure Passes 1–3.
 
 ### Pass 1 — Lossless De-Densification (`scidedense`)
-- **`SKIP`:** No Pass 1 edits.
+- **`SKIP`:** No Pass 1 edits (unless the user explicitly requests **`focus` mode**).
 - **`TARGETED` (`TARGETED_OR_SKIP`) or `FULL`:** Read `scidedense/SKILL.md` so all relocation invariants apply. In `TARGETED` mode, inspect only Pre-Flight dense trigger sentences for Rule-2 bloat; in `FULL` mode, run its full surgical workflow.
+- **`focus` mode (story-first section refocusing):** When requested by the user (or accepted after a Pre-Flight high-numeric-density advisory `> 4.5` numbers/sentence), run `scidedense`'s subsection triage first—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways pointing to the matching Supplementary Note (and re-binding any relocated secondary local-verifier anchors from Main Text to the Supplement).
 - **Conservation gate** (whenever Pass 1 edits): run
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
@@ -162,7 +163,7 @@ Audit every changed paragraph on 7 points:
 4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers).
 5. **Terminology & Layer A warnings:** Adjudicate flagged acronyms, citation order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain term distortion.
 6. **Cross-pass regressions:** No re-introduced em dashes, AI staging, parenthetical-count inflation, awkward seams, or `>60w` body sentences.
-7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines).
+7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers to the matching Supplementary Note while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*
 
 Require a `PASS`/`FAIL` verdict tagging each finding **`BLOCKER`** (factual,
 numeric, sign, entity, claim-strength, citation/ref, or dropped-control error),

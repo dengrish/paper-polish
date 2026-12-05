@@ -1490,6 +1490,43 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(delta["body_content_parentheticals"], -1)
             self.assertEqual(delta["body_parentheticals"], 0)
 
+    def test_v130_numeric_density_and_focus_mode_advisory(self):
+        # 1. Lean prose (~1-2 nums/sent) produces zero crowded sections and no focus_mode_advisory
+        lean = (
+            "## Results\n\n"
+            "### Core assay\n\n"
+            "Treatment raised survival across cohorts (Fig. 1a).\n"
+            "Median response improved from 41% to 68% (*P* = 0.002).\n"
+            "Independent validation reproduced the same direction across sites.\n"
+            "Controls stayed flat across batches (Supplementary Note 1).\n"
+            "Sensitivity checks left conclusions unchanged.\n"
+        )
+        hyg_lean = ci.check_hygiene(lean, lean)
+        recs_lean = ci.preflight_recommendations(hyg_lean, has_supp=True)
+        self.assertLessEqual(hyg_lean["density"]["numbers_per_sentence"], 2.0)
+        self.assertEqual(hyg_lean["density"]["crowded_sections"], [])
+        self.assertIsNone(recs_lean["focus_mode_advisory"])
+
+        # 2. Short sentences (<60w, <=2 parens/sent, <=2 P-vals/sent) packed with >4.5 nums/sent
+        #    keep standard Pass 1 as SKIP yet surface crowded_sections + focus_mode_advisory
+        crowded = (
+            "## Results\n\n"
+            "### Dense multi-analysis section\n\n"
+            "Across 12 cohorts (5,426 rows), transfer reached 35.5% versus 24.8% (+10.6 pp, *P* = 0.0015).\n"
+            "Subgroups gave 17.4%, 19.2%, 21.5%, and 24.7% across 4, 8, and 12 bins (Fig. 2a).\n"
+            "Controls shifted 34.4% to 20.1% with 15.5 pp, 10.0 pp, and 6.4 pp gains (*P* = 0.0085).\n"
+            "Holdout splits scored 29.5% vs 29.8% across 5,000 draws and 14 folds (2.5 × 10⁻⁴).\n"
+            "Pairs hit 68.9%, 64.2%, 61.6%, and 111 of 123 signs across 19 sources (Supplementary Table 2).\n"
+        )
+        hyg_crowd = ci.check_hygiene(crowded, crowded)
+        recs_crowd = ci.preflight_recommendations(hyg_crowd, has_supp=True)
+        self.assertTrue(recs_crowd["pass1_scidedense"].startswith("SKIP"))
+        self.assertGreater(hyg_crowd["density"]["numbers_per_sentence"], 4.5)
+        self.assertEqual(len(hyg_crowd["density"]["crowded_sections"]), 1)
+        self.assertEqual(hyg_crowd["density"]["crowded_sections"][0]["heading"], "Dense multi-analysis section")
+        self.assertIsNotNone(recs_crowd["focus_mode_advisory"])
+        self.assertIn("focus mode", recs_crowd["focus_mode_advisory"])
+
 
 if __name__ == "__main__":
     unittest.main()
