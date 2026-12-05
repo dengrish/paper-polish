@@ -441,22 +441,31 @@ def is_structural_paren(inner: str) -> bool:
     return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
 
 
+_INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[−\-+]?\d+\}?")
 _INLINE_NUM_RE = re.compile(
-    r"(?<![A-Za-z_])\d+(?:,\d{3})*(?:\.\d+)?"
-    r"(?:\s*[×xX]\s*10(?:\^?[−\-+]?\d+|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+))?"
+    r"(?<![A-Za-z0-9_])(?:"
+    r"10(?:\^\{?[−\-+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+    r"|\d+(?:,\d{3})*(?:\.\d+)?"
+    r"(?:(?:\s*(?:[×xX]|\\times)\s*10(?:\^\{?[−\-+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+))|[eE][−\-+]?\d+)?"
+    r")"
 )
 _INLINE_XREF_RE = re.compile(_STRUCTURAL_XREF_PART, re.IGNORECASE)
+_DISPLAY_HEADING_RE = re.compile(
+    r"^(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Table|Fig\.?|Figure)\s+S?\d+\b",
+    re.IGNORECASE,
+)
 
 
 def _count_inline_numbers(s: str) -> int:
-    """Count inline numeric tokens in a sentence (excluding pure structural xrefs and HTML tags)."""
-    plain = HTML_INLINE_TAG_RE.sub("", s)
+    """Count inline numeric tokens in a sentence (excluding inline code, structural xrefs, symbol superscripts, and HTML tags)."""
+    plain = INLINE_CODE_RE.sub(" ", HTML_INLINE_TAG_RE.sub("", s))
     plain = _INLINE_XREF_RE.sub(" ", plain)
+    plain = _INLINE_SYMBOL_SUP_RE.sub("", plain)
     return len(_INLINE_NUM_RE.findall(plain))
 
 
 def _heading_map(text: str) -> list[tuple[int, str]]:
-    """Return sorted (1-based line, heading_title) pairs for H1-H3 headings outside code fences."""
+    """Return sorted (1-based line, heading_title) pairs for H1-H3 section headings outside code fences."""
     clean = strip_yaml_frontmatter(text)
     out: list[tuple[int, str]] = []
     fence_char: str | None = None
@@ -466,7 +475,9 @@ def _heading_map(text: str) -> list[tuple[int, str]]:
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
-            out.append((idx, _clean_heading_text(m.group(2))))
+            title = _clean_heading_text(m.group(2))
+            if not _DISPLAY_HEADING_RE.match(title):
+                out.append((idx, title))
     return out
 
 
@@ -1273,10 +1284,11 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
 
     crowded = d.get("crowded_sections", [])
     if d.get("numbers_per_sentence", 0.0) > 4.5 or crowded:
+        supp_note = "" if has_supp else " — create companion SUPPLEMENTARY.md if needed"
         focus_adv = (
             f"CONSIDER focus mode ({d['numbers_per_sentence']} nums/sent overall; "
             f"{len(crowded)} crowded section(s) >4.5 nums/sent — anchor each subsection on "
-            f"1-2 core results and move supporting analyses to Supplement)"
+            f"1-2 core results and move supporting analyses to Supplement{supp_note})"
         )
     else:
         focus_adv = None
@@ -1400,7 +1412,7 @@ def main() -> int:
         d = hyg["density"]
         hdr = "Pre-Flight Readiness" if args.preflight else f"Layer-A Integrity Verdict: {verdict}"
         print(f"=== {hdr} ===")
-        print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])}) | {d['body_numbers']} nums ({d['numbers_per_sentence']}/sent)")
+        print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])}) | {d['body_numbers']} nums ({d['numbers_per_sentence']}/sent; >4.5 secs: {len(d['crowded_sections'])})")
         print(f"            {d['content_parens']} content parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}; {d['total_parens']} total) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
         print(f"Citations:  {cites['old_unique']} -> {cites['new_unique']} unique ({cites['new_total_mentions']} mentions)"
               + (f" | refs={cites['refs_total']}" if cites["refs_total"] is not None else ""))

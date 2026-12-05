@@ -3,12 +3,12 @@ name: scidedense
 description: >-
   Losslessly de-densifies data-heavy scientific manuscripts (especially Results
   sections) to top-journal readability (Nature / Science / Cell cadence) without
-  losing any claim, control, mechanism, or statistic. Relocates secondary
-  parenthetical numbers, replicate breakdowns, and auxiliary metrics into a
-  structured Supplementary Note and verifies 100% numeric conservation via a
-  programmatic token diff. Use as a complement to /sciwrite and /humanizer when
-  a draft is clean at the sentence level but still reads like a wall of
-  parenthetical statistics or exceeds journal word budgets.
+  losing any claim, control, mechanism, or statistic. Supports sentence-level
+  standard mode (relocating secondary parentheticals and replicate splits) and
+  story-first focus mode (anchoring each Results subsection on 1–2 core
+  quantified results while summarizing supporting/sensitivity analyses
+  qualitatively with exact Supplement pointers), verifying 100% numeric
+  conservation via a programmatic token diff.
 ---
 
 # Lossless Scientific De-Densification
@@ -31,16 +31,21 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
      Analyses** (keep a concise **1-sentence qualitative takeaway** stating
      direction, null/`NS` status, scope/caveat, and an exact Supplementary
      Note/Table pointer; relocate their full numbers, CIs, *P*-values, and
-     subgroup splits losslessly into the matching Supplementary Note).
+     subgroup splits losslessly into the matching Supplementary Note). Keep
+     every existing `Figure`, `Table`, `Supplementary Table`, and
+     `Supplementary Fig.` citation in Main Text (journals require all display
+     items to be cited in Main Text, and Pass 4 blocks dropped display-item refs).
   2. **Two-way check (promote when warranted):** If a major finding (e.g. an
      independent external replication or decisive orthogonal validation) sits
      buried in the Supplement while an auxiliary sensitivity crowds Main Text,
-     flag or promote it during subsection triage.
+     flag or promote it during subsection triage (promoted numbers appear in
+     `added_or_mutated` tagged `[in supp]` and must match the Supplement verbatim).
   3. **Same lossless & verifier guarantees:** Every relocated supporting
      analysis still preserves its qualitative control/caveat in Main Text and
      must pass `audit_numbers.py` (`0` unaccounted numbers). If a local
-     verifier pins relocated secondary numbers to the main draft, re-bind those
-     secondary anchors to the Supplement rather than leaving Main Text crowded.
+     verifier pins relocated secondary numbers to the main draft, flag it and
+     (with user confirmation) re-bind those secondary anchors to the Supplement
+     rather than leaving Main Text crowded.
 
 ## Hard Invariants
 
@@ -63,15 +68,18 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
    Main-Text occurrence, and do not strip shorthand/backticked symbols still
    referenced in Figure Legends. Keep inline citations attached to the remaining
    sentence so citation order stays unbroken.
-4. **Idempotency.** Edit only on absolute density triggers—never a percentage
-   cut quota. Never relocate Rule-1 Keep numbers just to shorten further; zero
-   edits on a lean draft is success.
+4. **Idempotency.** Edit only on absolute density triggers (or subsection numeric
+   overload in `focus` mode)—never a percentage cut quota. Never relocate Rule-1
+   Keep numbers (all claims in standard mode; the 1–2 Core Headline Results per
+   subsection in `focus` mode) just to shorten further; zero edits on a lean
+   draft is success.
 
 ## Triage Rules: Keep vs. Relocate vs. Drop
 
 Evaluate each parenthetical and numeric expression in Main Text in order:
 
 ### 1. KEEP in Main Text
+*(Applies to every claim in **Standard mode**, and to each subsection's **1–2 Core Headline Results** in **Focus mode**; supporting/sensitivity analyses in Focus mode follow Rule 2 below while keeping their qualitative takeaway, null/caveat status, and existing display-item pointers in Main Text.)*
 - **Primary effect size + primary *P*-value (or 95% CI)** per headline claim.
 - **Anchor denominators** establishing scale once per section (samples, cohorts).
 - **Direct contrast pairs** showing direction and magnitude (`64.2% vs. 41.8%`,
@@ -133,9 +141,11 @@ qualitative sentences pointing to the Supplement.
    or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
    Results (and Abstract/Discussion only if bloated), skipping legends,
-   `:::figure` divs, tables, and Methods unless asked. Edit only triggered
-   paragraphs—never full-file `write_file`. Keep at most one Supplement pointer
-   per de-densified paragraph and track lifted values by subsection.
+   `:::figure` divs, tables, and Methods unless asked. In Standard mode, edit
+   only triggered paragraphs; in Focus mode, follow subsection triage across
+   crowded Results subsections—never full-file `write_file`. Keep at most one
+   Supplement pointer per de-densified paragraph and track lifted values by
+   subsection.
 3. **Archive preserving sequential Note order.**
    - *Section-mapped Supplement (`Supplementary Notes 1..N`):* Check which lifted
      tokens already exist in Notes/Tables and append only missing values into the
@@ -158,7 +168,11 @@ qualitative sentences pointing to the Supplement.
    `−0.00891`) appear under `Archived in supp (higher)` and need no copy. Restore
    or archive every real dropped statistic (omit only verifiable arithmetic
    duplicates or rounding equivalents like `100.0%` -> `100%`), confirm `0`
-   typos/sign/unit flips in `added_or_mutated`, and re-run until clean.
-6. **Report:** Main-text words, parentheticals, numeric tokens, max sentence
-   length (`>60w` count) before -> after, and conservation verdict (relocated,
-   arithmetic duplicates, `0` unintended losses).
+   typos/sign/unit flips in `added_or_mutated` (in `focus` mode, entries tagged
+   `[in supp]` are valid only when intentionally promoted verbatim from the
+   Supplement), and re-run until clean.
+6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words,
+   parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`),
+   unique numeric tokens, max sentence length (`>60w` count) before -> after,
+   and conservation verdict (relocated, promoted if any, arithmetic duplicates,
+   `0` unintended losses).

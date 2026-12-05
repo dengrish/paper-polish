@@ -1527,6 +1527,69 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertIsNotNone(recs_crowd["focus_mode_advisory"])
         self.assertIn("focus mode", recs_crowd["focus_mode_advisory"])
 
+    def test_v132_inline_num_counting_table_heading_supp_advisory_and_promotion(self):
+        # 1. Bare powers of 10, braced scientific notation, symbol superscripts (R^2), and inline code
+        self.assertEqual(ci._count_inline_numbers("Significance reached *P* < 10^{-5} and 2 × 10^{-6}."), 2)
+        self.assertEqual(ci._count_inline_numbers(r"Decay scaled at 2 \times 10^{-5} with 10^-4 and 10⁻³."), 3)
+        self.assertEqual(ci._count_inline_numbers("Fit yielded R^2 = 0.85 across 1.2e-5 sites (`chr7:100-200`)."), 2)
+
+        # 2. Inline `### Table 1 | ...` headings must not hijack section attribution in crowded_sections,
+        #    and `has_supp=False` must surface companion SUPPLEMENTARY.md guidance in focus_mode_advisory.
+        with_table_heading = (
+            "## Results\n\n"
+            "### Cohort overview\n\n"
+            "### Table 1 | Summary of cohorts\n\n"
+            "| Cohort | N |\n|---|---|\n| A | 10 |\n\n"
+            "Across 12 cohorts (5,426 rows), transfer reached 35.5% versus 24.8% (+10.6 pp, *P* = 0.0015).\n"
+            "Subgroups gave 17.4%, 19.2%, 21.5%, and 24.7% across 4, 8, and 12 bins (Fig. 2a).\n"
+            "Controls shifted 34.4% to 20.1% with 15.5 pp, 10.0 pp, and 6.4 pp gains (*P* = 0.0085).\n"
+            "Holdout splits scored 29.5% vs 29.8% across 5,000 draws and 14 folds (2.5 × 10^{-4}).\n"
+            "Pairs hit 68.9%, 64.2%, 61.6%, and 111 of 123 signs across 19 sources.\n"
+        )
+        hyg = ci.check_hygiene(with_table_heading, with_table_heading)
+        self.assertEqual(len(hyg["density"]["crowded_sections"]), 1)
+        self.assertEqual(hyg["density"]["crowded_sections"][0]["heading"], "Cohort overview")
+        recs_nosupp = ci.preflight_recommendations(hyg, has_supp=False)
+        self.assertIn("SUPPLEMENTARY.md", recs_nosupp["focus_mode_advisory"])
+
+        # 3. Supplement-promoted numbers in `added_or_mutated` are tagged `in_supp=True` / `[in supp]`,
+        #    while unverified additions stay `in_supp=False` and `--strict-no-add` still fails.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_f = td / "old.md"
+            new_f = td / "new.md"
+            supp_f = td / "supp.md"
+            old_f.write_text("## Results\n\nPrimary assay reached 42.1% (*P* = 0.003).\n")
+            supp_f.write_text("## Supplementary Note 1\n\nExternal validation reached 77.4% (*P* = 0.0002).\n")
+            new_f.write_text(
+                "## Results\n\nPrimary assay reached 42.1% (*P* = 0.003); "
+                "external validation reached 77.4% alongside a typo 99.9%.\n"
+            )
+            r_json = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--json", "--old", str(old_f), "--new", str(new_f), "--supp", str(supp_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            added = {item["token"]: item for item in json.loads(r_json.stdout)["conservation"]["added_or_mutated"]}
+            self.assertTrue(added["77.4%"]["in_supp"])
+            self.assertTrue(added["77.4%"].get("supp_contexts"))
+            self.assertFalse(added["99.9%"]["in_supp"])
+
+            r_txt = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--old", str(old_f), "--new", str(new_f), "--supp", str(supp_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_txt.returncode, 0)
+            self.assertIn("77.4%", r_txt.stdout)
+            self.assertIn("[in supp]", r_txt.stdout)
+            self.assertNotIn("99.9%         [in supp]", r_txt.stdout)
+
+            r_strict = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old_f), "--new", str(new_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_strict.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

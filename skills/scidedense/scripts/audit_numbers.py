@@ -867,11 +867,17 @@ def main() -> int:
     added_exact = sorted(set(new_nums) - set(old_nums))
     added_novel = []
     for tok in added_exact:
-        if relaxed_key(tok) not in old_relaxed:
-            added_novel.append({
+        rk = relaxed_key(tok)
+        if rk not in old_relaxed:
+            in_supp = bool(supp_nums) and (tok in supp_nums or rk in supp_relaxed)
+            item = {
                 "token": tok,
+                "in_supp": in_supp,
                 "context": new_nums[tok][0],
-            })
+            }
+            if in_supp:
+                item["supp_contexts"] = supp_rk_ctxs.get(rk, [])[:2]
+            added_novel.append(item)
 
     partial_drops = find_partial_count_drops(
         old_text, new_text, old_nums, new_nums, supp_nums, old_supp_nums, supp_round_index
@@ -956,7 +962,8 @@ def main() -> int:
             print(f"    - {item['token']:14s} | ...{item['context']}...")
         print(f"Added/mutated in main (new): {c['added_or_mutated_count']}")
         for item in c["added_or_mutated"]:
-            print(f"    + {item['token']:14s} | ...{item['context']}...")
+            tag = " [in supp]" if item.get("in_supp") else ""
+            print(f"    + {item['token']:14s}{tag} | ...{item['context']}...")
         if c["partial_count_drops_count"]:
             limit = None if args.show_all else 25
             shown = c["partial_count_drops"][:limit]

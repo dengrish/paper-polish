@@ -2,10 +2,12 @@
 name: paper-polish
 description: >-
   Orchestrates a four-pass, idempotent, lossless editorial polish and
-  adversarial integrity review for scientific manuscripts: pre-flight triage,
-  /scidedense, /sciwrite, /humanizer, and a two-layer Pass 4 audit
-  (deterministic script checks + fresh-context diff review) that guarantees zero
-  broken claims/numbers/citations and zero churn or downgrade on repeated runs.
+  adversarial integrity review for scientific manuscripts: pre-flight density
+  triage with Standard vs. Focus mode confirmation, /scidedense (sentence-level
+  or story-first subsection refocusing), /sciwrite, /humanizer, and a two-layer
+  Pass 4 audit (deterministic script checks + fresh-context diff review) that
+  guarantees zero broken claims/numbers/citations and zero churn or downgrade
+  on repeated runs.
 ---
 
 # Paper Polish — 4-Pass Idempotent Manuscript Orchestrator
@@ -16,15 +18,15 @@ Run three complementary editing skills in strict sequence, gated by pre-flight
 triage and a Pass 4 adversarial review, so rules never collide and repeat runs
 on a clean draft converge with near-zero edits:
 
-0. **Pre-Flight Triage** — Pick `FULL`, `TARGETED`/`SURGICAL`, or `SKIP` per pass.
-1. **`scidedense`** — Losslessly relocate secondary statistics to the Supplement.
+0. **Pre-Flight Triage & Mode Confirmation** — Measure density, recommend `Standard` vs. `Focus` mode and per-pass scope, and confirm with the user.
+1. **`scidedense`** — Losslessly relocate secondary statistics (or supporting analyses in `focus` mode) to the Supplement.
 2. **`sciwrite`** — Scientific clarity, sentence/section craft, and consistency.
 3. **`humanizer`** — Natural voice (strip AI tells, em dashes, chatbot cadence).
 4. **Pass 4 Review** — Layer A deterministic scripts + Layer B fresh-context diff audit.
 
-Never collapse Passes 1–3 into one rewrite. **Default is edit mode** (edit files
-directly); if the user asks for a dry-run/review-only audit, run Step 0 and
-return recommendations without editing files.
+Never collapse Passes 1–3 into one rewrite. Once the user confirms an edit mode
+in Step 0, edit files directly; if they choose dry-run/report-only, return
+Pre-Flight recommendations without editing files.
 
 ## Idempotency, Scope & File Hygiene
 
@@ -44,16 +46,30 @@ return recommendations without editing files.
    legends, tables, Methods, References) and read only the targeted section or
    tail of long Supplements.
 
-## Companion Discovery & Checkpoints
+## Companion Discovery
 
 Before asking questions, scan `<draft_dir>` (and any `supplement*` / `si`
 subfolder, plus sibling `scripts/` or `src/` folders for verifiers) for:
 - **Supplement(s):** `SUPPLEMENTARY*.md`, `SI*.md`, `supplement*.md`, `extended_data*.md` (pass all via repeated `--supp`; prose rules apply to `.tex`, scripts target Markdown).
 - **References & verifiers:** `REFERENCES*.md`, `refs*.md`, `bibliography*.md`; local helpers (e.g. `numbers.json`, `FIGURE_SPEC.md`, `verify_*.py` — respect existing Note order/anchors before Pass 1 and re-check after Pass 4).
-Flag any ambiguous archival target or missing Supplement during the Step 0 confirmation prompt below.
+Flag any ambiguous archival target, missing Supplement, or local verifier scripts pinning Main-Text numbers during the Step 0 confirmation prompt below.
 
-Snapshot baselines in a unique checkpoint folder (print and substitute the
-literal `<run_tmp>` path across commands; remove after Pass 4):
+## Sequential Procedure
+
+### Step 0 — Pre-Flight Triage, Mode Confirmation & Checkpoints
+Run [scripts/check_integrity.py](./scripts/check_integrity.py) before reading or editing prose (for `.tex`, triage manually; resolve `<scidedense_dir>` to `../scidedense` next to `<paper_polish_dir>`):
+```bash
+python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
+  --new "<draft_path>" [--supp "<supp_path>"] [--refs "<refs_path>"]
+```
+**Always present the Pre-Flight metrics and ask the user how to proceed before editing** (skip the prompt only if the user already explicitly named the mode upfront, e.g. `"standard mode"`, `"focus mode"`, or `"dry-run"`):
+1. Show a compact summary of the density metrics (body words, mean/max sentence length, `>60w` count, content parentheticals/sentence, inline numbers/sentence, any high-density sections `> 4.5` nums/sent, dense trigger count, hygiene counts) plus the **recommended mode & pass scope** (and flag any missing/ambiguous Supplement or local verifier scripts).
+2. Prompt the user to choose:
+   - **Standard mode** (recommended when inline numbers/sentence `≤ 4.5` and no crowded sections): sentence-level Pass 1 per Pre-Flight (`FULL`/`TARGETED`/`SKIP`) + Passes 2–4.
+   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): refocus each Results subsection on **1–2 core quantified results** and move supporting/sensitivity analyses to the Supplement + Passes 2–4 (and ask whether to re-bind any relocated secondary local-verifier anchors to the Supplement).
+   - **Custom scope / report-only** (e.g. Passes 2–3 only, specific sections, or dry-run without editing).
+
+Only **after** the user confirms an edit mode, snapshot baselines in a unique checkpoint folder (print and substitute the literal `<run_tmp>` path across commands; remove after Pass 4):
 ```bash
 PP_TMP=$(mktemp -d /tmp/paper_polish.XXXXXX)
 cp "<draft_path>" "$PP_TMP/baseline_draft.md"
@@ -62,30 +78,17 @@ mkdir -p "$PP_TMP/baseline_supp"
 echo "RUN_TMP=$PP_TMP"
 ```
 
-## Sequential Procedure
-
-### Step 0 — Pre-Flight Triage & Mode Confirmation
-Run [scripts/check_integrity.py](./scripts/check_integrity.py) before reading or editing prose (for `.tex`, triage manually; resolve `<scidedense_dir>` to `../scidedense` next to `<paper_polish_dir>`):
-```bash
-python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
-  --new "<draft_path>" [--supp "<supp_path>"] [--refs "<refs_path>"]
-```
-**Always present the Pre-Flight metrics and ask the user how to proceed before editing** (skip the prompt only if the user already explicitly named the mode upfront, e.g. `"standard mode"`, `"focus mode"`, or `"dry-run"`):
-1. Show a compact summary of the density metrics (body words, mean/max sentence length, `>60w` count, content parentheticals/sentence, inline numbers/sentence, any high-density sections `> 4.5` nums/sent, dense trigger count, hygiene counts) plus the **recommended mode & pass scope** (and flag any missing/ambiguous Supplement).
-2. Prompt the user to choose:
-   - **Standard mode** (recommended when inline numbers/sentence `≤ 4.5` and no crowded sections): sentence-level Pass 1 per Pre-Flight (`FULL`/`TARGETED`/`SKIP`) + Passes 2–4.
-   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): refocus each Results subsection on **1–2 core quantified results** and move supporting/sensitivity analyses to the Supplement + Passes 2–4.
-   - **Custom scope / report-only** (e.g. Passes 2–3 only, specific sections, or dry-run without editing).
-
 ### Pass 1 — Lossless De-Densification (`scidedense`)
-- **`SKIP`:** No Pass 1 edits (unless the user chose **`focus` mode** in Step 0).
-- **`TARGETED` (`TARGETED_OR_SKIP`) or `FULL` (Standard mode):** Read `scidedense/SKILL.md` so all relocation invariants apply. In `TARGETED` mode, inspect only Pre-Flight dense trigger sentences for Rule-2 bloat; in `FULL` mode, run its full surgical workflow.
-- **`focus` mode (story-first section refocusing):** Run `scidedense`'s subsection triage first—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways pointing to the matching Supplementary Note (and re-binding any relocated secondary local-verifier anchors from Main Text to the Supplement).
+- **`SKIP` (Standard mode):** No Pass 1 edits (unless the user chose **`focus` mode** in Step 0).
+- **Otherwise, read `scidedense/SKILL.md` first** so all relocation invariants apply:
+  - *Standard `TARGETED` (`TARGETED_OR_SKIP`):* inspect only Pre-Flight dense trigger sentences for Rule-2 bloat.
+  - *Standard `FULL`:* run `scidedense`'s full surgical workflow.
+  - *`focus` mode (story-first section refocusing):* run `scidedense`'s subsection triage—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways with exact Supplementary pointers (keeping every existing `Figure`/`Table`/`Supplementary Table`/`Supplementary Fig.` citation in Main Text, and re-binding relocated secondary local-verifier anchors only when confirmed in Step 0).
 - **Conservation gate** (whenever Pass 1 edits): run
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
   statistic in `partial_count_drops`, with `0` typos/sign/unit flips in
-  `added_or_mutated`.
+  `added_or_mutated` (in `focus` mode, entries tagged `[in supp]` are valid when intentionally promoted verbatim from the Supplement).
 - **Always** snapshot `<run_tmp>/pass1_draft.md` (`cp <draft_path> <run_tmp>/pass1_draft.md`) before Pass 2, even after zero edits.
 
 ### Scientific-Register Overrides for Passes 2–3
@@ -165,7 +168,7 @@ Audit every changed paragraph on 7 points:
 1. **Claim strength:** No silent strengthening, weakening, or dropped scope/caveats.
 2. **Number & sign binding:** Values, CIs, arithmetic complements, thresholds, signs (no double negatives), units, and bare *P*-values stay bound to exact cohorts/estimands/comparators after splits or merges.
 3. **Controls & qualifiers:** Negative controls, `NS` flags, exclusions, limitations, and protocol tags remain intact.
-4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers).
+4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); any `focus`-mode numbers promoted into Main Text (`[in supp]` in `added_or_mutated`) match `--supp` verbatim.
 5. **Terminology & Layer A warnings:** Adjudicate flagged acronyms, citation order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain term distortion.
 6. **Cross-pass regressions:** No re-introduced em dashes, AI staging, parenthetical-count inflation, awkward seams, or `>60w` body sentences.
 7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers to the matching Supplementary Note while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*
@@ -185,6 +188,7 @@ hunks to baseline), re-run Layer A, and re-check patched hunks in Layer B (max
 
 ## Final Report Format
 
-One table comparing **Baseline -> After Pass 1 -> Final**: Pre-Flight scopes,
-body/full words, body parentheticals (content/total & per-sentence), max sentence
-(`>60w`), unique numeric tokens, and Layer A/B verdicts (fixes, reverts, Pass-5 fixes).
+One table comparing **Baseline -> After Pass 1 -> Final**: chosen mode (`Standard`
+vs. `Focus`) and Pre-Flight scopes, body/full words, body parentheticals
+(content/total & per-sentence), inline numbers/sentence & crowded sections (`> 4.5`),
+max sentence (`>60w`), unique numeric tokens, and Layer A/B verdicts (fixes, reverts, Pass-5 fixes).
