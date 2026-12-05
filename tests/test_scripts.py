@@ -2299,6 +2299,152 @@ class TestCheckIntegrity(unittest.TestCase):
         )
         self.assertEqual(ci._count_inline_numbers("R_{adj}^2 = 0.85 and <i>R</i><sub><i>adj</i></sub><sup>2</sup> = 0.90"), 2)
 
+    def test_v180_audit_blockers_majors_and_minors(self):
+        import time
+
+        # B1: Strictly linear O(N) `$` math/currency scanner — zero exponential ReDoS on long digit-starting formulas
+        redos_math = "## Results\n\nModel: $1 + " + " + ".join(f"\\beta_{{{i}}}" for i in range(30)) + " + \\mathbb{I}[x > 0]$.\n"
+        redos_curr = "## Results\n\nCost $50–100 " + "\\alpha " * 30 + "$200.\n"
+        t0 = time.monotonic()
+        self.assertEqual(ci.find_unbalanced_markup(redos_math), [])
+        self.assertEqual(ci.find_unbalanced_markup(redos_curr), [])
+        self.assertLess(time.monotonic() - t0, 0.5)
+
+        # B2: Spaced currency, spaced-unit LaTeX, compound/punctuated currency, and silent broken-`(` detection
+        b2_ok = (
+            "## Results\n\n"
+            "Cost was $10 – $20 ($P < 0.01$), $100 / sample ($n = 20$), $50–100 per genome ($P < 0.05$), "
+            "$10-million grant ($n = 5$), —$500K— ($P < 0.01$), \"$50\" ($n = 8$), $100+ ($n = 9$), "
+            "Cost:$100 ($n = 10$), USD$500 ($n = 11$), and $50—$x = (1)$.\n\n"
+            "Duration was ($10 s$) with formula $2 (n - 1)$ and ($P < 0.01$).\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(b2_ok), [])
+        b2_broken = "## Results\n\nDuration was ($10 s$) with broken (paren and ($P < 0.01$).\n"
+        b2_issues = ci.find_unbalanced_markup(b2_broken)
+        self.assertEqual(len(b2_issues), 1)
+        self.assertIn("unbalanced_parens", b2_issues[0]["issue"])
+
+        # B3: Half-open intervals with inline-LaTeX endpoints (`[0, $10^{-3}$)`, `[0, $\infty$)`, `[$0$, $1$)`)
+        b3_ok = "## Results\n\nBins spanned [0, $10^{-3}$), [0, $\\infty$), [$0$, $1$), and ($-\\infty$, $0$].\n"
+        self.assertEqual(ci.find_unbalanced_markup(b3_ok), [])
+
+        # B4: Single-letter attached SI/magnitude units (`10k`, `5M`, `2B`, `2h`, `5g`, `10g`) never swallowed by Table/Fig xrefs
+        b4_text = (
+            "See Supplementary Table 1 and 10k reads; Table 1 and 5M NaCl; Table 1 and 2B tokens; "
+            "Table 1 and 2h post-infection; Supplementary Table 1, 5g, and 10g doses; "
+            "Figs. 1–2 and 10k reads; Fig. 1 and 5M NaCl."
+        )
+        self.assertEqual(
+            ci.extract_xref_bases(b4_text),
+            {"Supplementary Table 1", "Table 1", "Fig. 1", "Fig. 2"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context(b4_text).keys()),
+            {"10k", "5M", "2B", "2h", "5g", "10g"},
+        )
+
+        # B5: Tight `_XCOMMA_FOLLOW` rejects newline-wrapped prose nouns, numeric parens, and bare `for`/`in` clauses
+        b5_text = (
+            "In Tables 1–2, 120\ncohorts were tested. "
+            "In Tables 1–2, 18 (45.0%) passed and 25 (n = 30) failed. "
+            "In Tables 1–2, 120 in the held-out set and 80 for validation survived. "
+            "See Supplementary Tables 1, 2 for details and Tables 1, 2 in the Supplement."
+        )
+        self.assertEqual(
+            ci.extract_xref_bases(b5_text),
+            {"Table 1", "Table 2", "Supplementary Table 1", "Supplementary Table 2"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context(b5_text).keys()),
+            {"120", "18", "45.0%", "25", "30", "80"},
+        )
+
+        # B6: Leading-zero thousands/codes, unspaced thousands `[41,198]`, math brackets, and `$$...$$` display math (immune to code-fence `$$`)
+        b6_text = (
+            "## Results\n\n"
+            "Real citation[1], group [2, 3], spaced [41, 198], and currency $100 [5, 6] $200. "
+            "Counts were [1,005], [41,198], [001], and [01–05].\n"
+            "Domain $x \\in [1, 10]$, $y = [1, 2]$, x ∈ [1, 10], and $[1, 2] \\times [3, 4]$.\n\n"
+            "```text\n$$\n```\n\n"
+            "$$\nA = [1, 2]\n$$\n\n"
+            "Final citation[4].\n"
+        )
+        self.assertEqual(ci.parse_citations(b6_text), [1, 2, 3, 41, 198, 5, 6, 4])
+        b6_nums = an.extract_numbers_with_context(b6_text)
+        for tok in ("1005", "41198", "001", "01", "05", "1", "10", "2", "3", "4"):
+            self.assertIn(tok, b6_nums)
+
+        # M1: LaTeX escaped `\%` normalized to `%` before unit extraction and range-unit propagation
+        self.assertEqual(
+            set(an.extract_numbers_with_context(r"Accuracy was $65.4\%$ across $13.6–37.5\%$.").keys()),
+            {"65.4%", "13.6%", "37.5%"},
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            od, nd, sf = td / "o.md", td / "n.md", td / "s.md"
+            od.write_text(r"## Results\n\nAccuracy reached $65.4\%$ across $13.6–37.5\%$." + "\n")
+            nd.write_text("## Results\n\nAccuracy held (Supplementary Table 1).\n")
+            sf.write_text("## Supplementary Table 1\n\n| Metric | Value |\n|---|---|\n| Acc | 65.4% |\n| Range | 13.6%–37.5% |\n")
+            r_pct = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-conservation", "--old", str(od), "--new", str(nd), "--supp", str(sf)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_pct.returncode, 0, r_pct.stdout + r_pct.stderr)
+
+        # M2: `_extract_leading_xrefs` buffers until terminal caption delimiter (no half-commit on prose `*Supp Fig 1* and *Supp Fig 2* are...`)
+        self.assertEqual(
+            ci.find_missing_supp_targets(
+                {"Supplementary Fig. 1", "Supplementary Fig. 2"},
+                "*Supplementary Fig. 1* and *Supplementary Fig. 2* are provided as separate PDFs.\n## Supplementary Table 1\nData.\n",
+            ),
+            [],
+        )
+
+        # M3: Irregular plurals (`mice`), stacked adjectives (`independent clinical cohorts`), and new `-s` verbs (`highlights`)
+        self.assertEqual(
+            ci.extract_xref_bases(
+                "Analysis of Supplementary Tables 1 and 2 highlights robustness; "
+                "see Tables 1 and 12 mice and Tables 1 and 20 independent clinical cohorts."
+            ),
+            {"Supplementary Table 1", "Supplementary Table 2", "Table 1"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("See Tables 1 and 12 mice and Tables 1 and 20 independent clinical cohorts.").keys()),
+            {"12", "20"},
+        )
+
+        # A-m1..m4: Nested-brace LaTeX subscripts (`R_{\text{adj}}^2`, `\mathrm{SO}_4^{2-}`), non-standalone `$$\begin{aligned}`,
+        # linear `INLINE_NON_BODY_PARA_RE`, multi-panel range `Fig. 1a, 2a–2b, and 3c`, `[**Supp Table 1**](#st1).`, `___Supp Table 1.___`
+        self.assertEqual(
+            set(an.extract_numbers_with_context(r"Fit gave $R_{\text{adj}}^2 = 0.85$ and $\mathrm{SO}_4^{2-}$.").keys()),
+            {"0.85"},
+        )
+        self.assertEqual(ci._count_inline_numbers(r"Fit gave $R_{\text{adj}}^2 = 0.85$ and $\mathrm{SO}_4^{2-}$."), 1)
+
+        aligned_doc = (
+            "## Results\n\n"
+            "$$\\begin{aligned}\n"
+            "|y| &= a + b \\\\\n"
+            "  - c - d\n"
+            "\\end{aligned}$$\n"
+        )
+        self.assertEqual(len(ci.iter_paragraphs(aligned_doc)), 1)
+        self.assertEqual(len(an.iter_paragraphs(aligned_doc)), 1)
+        self.assertEqual(ci._find_malformed_md_tables_with_fp(aligned_doc), [])
+        self.assertEqual(ci.find_unbalanced_markup(aligned_doc), [])
+
+        t_re = time.monotonic()
+        adv_author = "**" + " ".join(["A"] * 45) + "**"
+        self.assertIsNone(ci.INLINE_NON_BODY_PARA_RE.match(adv_author))
+        self.assertIsNone(an.INLINE_NON_BODY_PARA_RE.match(adv_author))
+        self.assertLess(time.monotonic() - t_re, 0.2)
+
+        self.assertEqual(ci.extract_xref_bases("See Fig. 1a, 2a–2b, and 3c."), {"Fig. 1", "Fig. 2", "Fig. 3"})
+        self.assertEqual(ci._count_inline_numbers("See Fig. 1a, 2a–2b, and 3c."), 0)
+        self.assertEqual(an.extract_numbers_with_context("See Fig. 1a, 2a–2b, and 3c."), {})
+        self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "[**Supplementary Table 1**](#st1). Cohorts.\n"), [])
+        self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "___Supplementary Table 1.___ Cohorts.\n"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

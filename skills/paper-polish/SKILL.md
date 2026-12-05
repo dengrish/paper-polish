@@ -98,7 +98,7 @@ echo "RUN_TMP=$PP_TMP"
 
 ### Scientific-Register Overrides for Passes 2–3
 Apply whenever companion defaults conflict:
-- **Scope & headings:** Follow Core Scope #2–#4 (not report-only, not full-file overwrite); never rewrite `# Title` or `###` headings unless asked (`humanizer` §20).
+- **Scope & headings:** Follow Core Scope #2–#4 (not report-only, not full-file overwrite); never rewrite `#`–`###` headings unless asked (`humanizer` §20).
 - **Dashes & punctuation:** Zero body em dashes (`—`); keep en dashes (`–`) for ranges, intervals, and equal compounds (`1–150 m`, `dose–response`), preserve Unicode minus (`−`), forbid spaced parenthetical en dashes (` – `), and never replace dashes with parentheses (`sciwrite` Pass 3 em-dash advice, `humanizer` §8).
 - **Register & vocabulary:** Keep non-causal phrasing (`associated with`, `linked to`, `tied to`, `correlated with`; `humanizer` §14), substantive mechanistic/falsification contrasts (`not X, but Y` / `X rather than Y`; `humanizer` §1), domain-accurate verbs (`functions as`, `represents`, `maintains`, `refers to`; `humanizer` §18), scientific predicate compounds (`humanizer` §10), provenance signposting (`humanizer` §25), and domain terms (`humanizer` §12); formal register (no contractions/asides); never invent details.
 - **Formatting, acronyms & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins, vectors; `humanizer` §19), dual `Abstract` + Main-Text first-use acronym definitions (`summary-paragraph.md`, `scidedense` same-file duplicate drop), existing heading casing/quotes (`humanizer` §20–21), and UK/US spelling.
@@ -111,7 +111,7 @@ Apply whenever companion defaults conflict:
 
 ### Pass 3 — Natural Voice (`humanizer`)
 1. Skip on a **repeat run** with `0` Pre-Flight body em dashes/AI tells AND `0` edits in Passes 1–2.
-2. Read `humanizer/SKILL.md` and surgically fix genuine AI tells under the overrides above: on a **first polish**, scan body prose for non-regex structural tells (forced triads, shallow `-ing` phrases, staged openers, one-line closers) even if Pre-Flight says `SURGICAL`/`SURGICAL_OR_SKIP`; on a **repeat run** in `SURGICAL` mode, review only flagged lines and paragraphs touched in Passes 1–2.
+2. Read `humanizer/SKILL.md` and surgically fix genuine AI tells under the overrides above: on a **first polish**, scan body prose for non-regex structural tells (forced triads, shallow `-ing` phrases, staged openers, one-line closers) even if Pre-Flight says `SURGICAL`/`SURGICAL_OR_SKIP`; on a **repeat run** in `SURGICAL`/`SURGICAL_OR_SKIP` mode, review only flagged lines and paragraphs touched in Passes 1–2.
 
 ### Pass 4 — Adversarial Integrity, Fidelity & Anti-Churn Review (Mandatory)
 

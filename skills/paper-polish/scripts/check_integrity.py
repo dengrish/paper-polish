@@ -57,9 +57,17 @@ _XWS = r"(?:[ \t]+|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _XWS_OPT = r"(?:[ \t]*|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
 _XID_PANEL = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])"
+_XITEM_PANEL = rf"{_XID_PANEL}(?:[ \t]*[–\-][ \t]*{_XID_PANEL})?"
 _XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z]))"
 _XITEM = rf"{_XID}(?:[ \t]*[–\-][ \t]*{_XID})?"
-_XCOMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
+_XCOMMA_FOLLOW = (
+    r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|$"
+    r"|\r?\n(?=[ \t]*(?:\r?\n|$|[,.;:\)\]\[\*—–\"”'’?!]|\band\b|\bor\b))"
+    r"|\((?![\d±−\-+]|n\s*=)"
+    r"|\band\b|\bor\b"
+    r"|\bfor\b(?=\s+(?:details|comparison|summary|overview|full|extended|additional|complete|all)\b)"
+    r"|\bin\b(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main)|Supplement|Methods)\b)))"
+)
 _XAND_VERBS = (
     r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
     r"|does|has|shows|confirms|reveals|demonstrates|indicates|suggests|illustrates|summarizes|summarises|compares"
@@ -71,6 +79,7 @@ _XAND_VERBS = (
     r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
     r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
     r"|yields|reports|lists|tracks|spans|supports|matches|plots|maps|ranks|tests|tabulates|documents"
+    r"|highlights|uncovers|clarifies|displays|motivates"
 )
 _XAND_ADJ = (
     r"independent|additional|extra|total|distinct|other|more|new|separate"
@@ -78,15 +87,19 @@ _XAND_ADJ = (
     r"|biological|experimental|synthetic|wild-type|matched|paired|unpaired|held-out|external|internal"
     r"|unique|complete|clean|valid|verified|primary|secondary|control|wild|native|known|novel|random|global|local|public|raw|filtered|non-redundant"
 )
+_XAND_IRREG_PLURALS = (
+    r"mice|rats|taxa|loci|foci|bacteria|fungi|archaea|criteria|phenomena|spectra|data|people|children|women|men|percent|per\s+cent"
+)
 _XAND_GUARD = (
     r"(?!\s*(?:°[CF]?|Å|Ω)"
-    r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
+    r"|\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
     r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|aa|nt|pp|"
-    r"thousand|million|billion|of\s+which|out\s+of)\b"
-    rf"|(?:(?:{_XAND_ADJ})\s+)?"
+    rf"thousand|million|billion|of\s+which|out\s+of|{_XAND_IRREG_PLURALS})\b"
+    rf"|(?:(?:{_XAND_ADJ})\s+){{0,2}}"
     rf"(?!(?:{_XAND_VERBS})\b)"
     r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
-    r"|(?<=\d[xX])\s+[a-z])"
+    r"|(?<=\d[xX])\s+[a-z]"
+    r"|(?<=\d[kMBghdmsLVKxX])\s+(?:[A-Z][a-z]?(?:[A-Z0-9]|l\b)|post-|pre-|per\b))"
 )
 XREF_PLURAL_RE = re.compile(
     r"\b("
@@ -98,13 +111,22 @@ XREF_PLURAL_RE = re.compile(
     rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XITEM}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM}{_XAND_GUARD})?)"
 )
 XREF_SINGULAR_RE = re.compile(
-    r"\b("
-    rf"Extended{_XWS}Data{_XWS}(?:Fig\.?|Figure|Table)"
-    rf"|Supplementary{_XWS}(?:Fig\.?|Figure|Table|Note)"
-    rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure|Table|Note)"
-    r"|Fig\.?|Figure|Table"
+    r"\b(?:"
+    r"("
+    rf"Extended{_XWS}Data{_XWS}(?:Fig\.?|Figure)"
+    rf"|Supplementary{_XWS}(?:Fig\.?|Figure)"
+    rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure)"
+    r"|Fig\.?|Figure"
     rf"){_XWS_OPT}"
-    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XID_PANEL}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XID_PANEL}{_XAND_GUARD})?)"
+    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XITEM_PANEL}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM_PANEL}{_XAND_GUARD})?)"
+    r"|("
+    rf"Extended{_XWS}Data{_XWS}Table"
+    rf"|Supplementary{_XWS}(?:Table|Note)"
+    rf"|Supp\.?{_XWS_OPT}(?:Table|Note)"
+    r"|Table"
+    rf"){_XWS_OPT}"
+    rf"({_XITEM})"
+    r")"
 )
 
 # Advisory parenthetical acronym detector (`(AUC)`, `(RNA-seq)`, `(FDR: 5%)`, `[O/E]`)
@@ -293,7 +315,7 @@ INLINE_NON_BODY_PARA_RE = re.compile(
     r"[†‡]|"
     r"\*?e-mail:|"
     r"[¹²³⁴⁵⁶⁷⁸⁹][A-Z]|"
-    r"\*\*[A-Z][a-z]+(?:\s+[A-Z]\.?|\s+[A-Za-z\-]+)+\*\*[¹²³⁴⁵⁶⁷⁸⁹]"
+    r"\*\*[A-Z][a-z]+(?:\s+(?:[A-Z]\.|[A-Za-z\-]+))+\*\*[¹²³⁴⁵⁶⁷⁸⁹]"
     r")",
     re.IGNORECASE,
 )
@@ -359,9 +381,18 @@ def iter_paragraphs(
                 buf.append(s)
             in_display_math = not in_display_math
             continue
+        if not in_display_math and s.startswith("$$") and s.count("$$") == 1:
+            if not (body_only and skip_level is not None):
+                if not buf:
+                    start_line = idx
+                buf.append(s)
+            in_display_math = True
+            continue
         if in_display_math:
             if not (body_only and skip_level is not None):
                 buf.append(s)
+            if s.endswith("$$") and s.count("$$") == 1:
+                in_display_math = False
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
@@ -432,9 +463,11 @@ def count_words(s: str) -> int:
     return sum(1 for tok in plain.split() if _HAS_WORD_CHAR_RE.search(tok))
 
 
-def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
+def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int] | None:
     """Validate and expand a numeric citation bracket group; return None for numeric intervals/dates/padded brackets."""
     if not grp or grp[0].isspace() or grp[-1].isspace():
+        return None
+    if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", grp):
         return None
     parts = re.split(r"\s*,\s*", grp.strip())
     expanded: list[int] = []
@@ -442,12 +475,16 @@ def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
     for part in parts:
         rng = re.split(r"\s*[–\-]\s*", part)
         if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
+            if (len(rng[0]) > 1 and rng[0].startswith("0")) or (len(rng[1]) > 1 and rng[1].startswith("0")):
+                return None
             a, b = int(rng[0]), int(rng[1])
             if not (0 < a <= b <= 500 and (b - a) <= 50):
                 return None
             expanded.extend(range(a, b + 1))
             endpoints.extend([a, b])
         elif len(rng) == 1 and rng[0].isdigit():
+            if len(rng[0]) > 1 and rng[0].startswith("0"):
+                return None
             n = int(rng[0])
             if not (0 < n <= 500):
                 return None
@@ -455,6 +492,10 @@ def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
             endpoints.append(n)
         else:
             return None
+    if re.search(r"(?:\\in|∈|∉|⊂|⊆|\\times|[=≈~×+])\s*\$?\s*$", before) or (
+        before.endswith("$") and after.startswith("$")
+    ):
+        return None
     if "," in grp or "–" in grp or "-" in grp:
         if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\*{0,2}\s*[:=,]?\s*$", before, re.IGNORECASE):
             return None
@@ -476,10 +517,17 @@ def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, math brackets (`$x \\in [1, 10]$`, `$[1,2]\\times[3,4]$`, `$$A=[1,2]$$`), `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
+    math_spans = _math_spans(text)
+
     def repl(m: re.Match) -> str:
+        pos = m.start()
+        for ds, de in math_spans:
+            if ds <= pos < de:
+                return m.group(0)
         before = text[max(0, m.start() - 45):m.start()]
-        return "" if _parse_valid_cite_group(m.group(1), before) is not None else m.group(0)
+        after = text[m.end():m.end() + 2]
+        return "" if _parse_valid_cite_group(m.group(1), before, after) is not None else m.group(0)
     return CITE_GROUP_RE.sub(repl, text)
 
 
@@ -542,8 +590,10 @@ def is_structural_paren(inner: str) -> bool:
     return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
 
 
-_INLINE_ASCII_SUB_BEFORE_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])_(?:\{[^}\n]+\}|[A-Za-z0-9]+)(?=\^)")
-_INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?(?:[−\-–+]?\d+|\d+[−\-–+])\}?")
+_INLINE_ASCII_SUB_BEFORE_SUP_RE = re.compile(
+    r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z]\}))_(?:\{(?:[^{}\n]|\{[^{}\n]*\})+\}|[A-Za-z0-9]+)(?=\^)"
+)
+_INLINE_SYMBOL_SUP_RE = re.compile(r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z]\}))\^\{?(?:[−\-–+]?\d+|\d+[−\-–+])\}?")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
 _HTML_SYMBOL_SUP_RE = re.compile(
     r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*(?:[−\-–+]?\d+|\d+[−\-–+])\s*</sup>",
@@ -707,9 +757,11 @@ def parse_citations(text: str) -> list[int]:
     defined_ref_links = set(MD_REF_DEF_RE.findall(full_no_code))
     body_text = strip_references_section(strip_yaml_frontmatter(text))
     clean = INLINE_CODE_RE.sub(
-        lambda m: m.group(0).replace("[", " ").replace("]", " "),
+        lambda m: m.group(0).replace("[", " ").replace("]", " ").replace("$", " "),
         strip_non_prose(body_text),
     )
+    clean = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean)
+    clean = _strip_inline_math_and_currency(clean)
     if defined_ref_links:
         clean = MD_REF_DEF_RE.sub(" ", clean)
         clean = MD_REF_LINK_RE.sub(
@@ -719,7 +771,8 @@ def parse_citations(text: str) -> list[int]:
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
         before = clean[max(0, m.start() - 45):m.start()]
-        expanded = _parse_valid_cite_group(m.group(1), before)
+        after = clean[m.end():m.end() + 2]
+        expanded = _parse_valid_cite_group(m.group(1), before, after)
         if expanded is not None:
             out.extend(expanded)
     return out
@@ -852,17 +905,26 @@ def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
         bases.add(f"{pref} {num}")
 
 
+def _xref_match_parts(m: re.Match) -> tuple[str, str]:
+    """Return (prefix, spec) for either XREF_PLURAL_RE or the 2-branch XREF_SINGULAR_RE."""
+    if m.group(1) is not None:
+        return m.group(1), m.group(2)
+    return m.group(3), m.group(4)
+
+
 def _extract_ordered_xrefs_from_text(clean_text: str) -> dict[str, list[int]]:
     clean = INLINE_CODE_RE.sub(" ", MD_LINK_TEXT_RE.sub(r"\1", clean_text))
     matches: list[tuple[int, str, str]] = []
     occupied: list[tuple[int, int]] = []
     for m in XREF_PLURAL_RE.finditer(clean):
         occupied.append((m.start(), m.end()))
-        matches.append((m.start(), canonical_xref_prefix(m.group(1)), m.group(2)))
+        pref, spec = _xref_match_parts(m)
+        matches.append((m.start(), canonical_xref_prefix(pref), spec))
     for m in XREF_SINGULAR_RE.finditer(clean):
         if any(s <= m.start() < e for s, e in occupied):
             continue
-        matches.append((m.start(), canonical_xref_prefix(m.group(1)), m.group(2)))
+        pref, spec = _xref_match_parts(m)
+        matches.append((m.start(), canonical_xref_prefix(pref), spec))
     matches.sort(key=lambda x: x[0])
     by_prefix: dict[str, list[int]] = {}
     for _, pref, spec in matches:
@@ -961,17 +1023,20 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
         occupied: list[tuple[int, int]] = []
         for m in XREF_PLURAL_RE.finditer(chunk):
             occupied.append((m.start(), m.end()))
-            _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
+            pref, spec = _xref_match_parts(m)
+            _add_xref_spec(bases, canonical_xref_prefix(pref), spec)
         for m in XREF_SINGULAR_RE.finditer(chunk):
             if any(s <= m.start() < e for s, e in occupied):
                 continue
-            _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
+            pref, spec = _xref_match_parts(m)
+            _add_xref_spec(bases, canonical_xref_prefix(pref), spec)
     return bases
 
 
 def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
-    """Extract canonical xref bases anchored at the start of a heading or caption lead-in."""
+    """Extract canonical xref bases anchored at the start of a heading or caption lead-in (committing only on a valid terminal delimiter when `require_delim=True`)."""
     out: set[str] = set()
+    terminated = not require_delim
     pos = 0
     while pos < len(lead):
         sub = lead[pos:]
@@ -979,30 +1044,45 @@ def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
         if not m:
             break
         after = sub[m.end():]
-        if require_delim and not re.match(
-            r"^(?:\*{1,3}|_{1,2})?(?:"
-            r"\s*(?:[.:|—–\-]|(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,2})?(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)"
-            r"|\s*\([^)\n]{1,60}\)(?:\*{1,3}|_{1,2})?\s*(?:[.:|—–\-]|$)"
-            r"|$)",
-            after,
-        ):
-            break
-        _add_xref_spec(out, canonical_xref_prefix(m.group(1)), m.group(2))
+        pref, spec = _xref_match_parts(m)
+        if require_delim:
+            is_term = bool(
+                re.match(
+                    r"^(?:\*{1,3}|_{1,3})?(?:\s*[.:|—–\-]|\s*\([^)\n]{1,60}\)(?:\*{1,3}|_{1,3})?\s*(?:[.:|—–\-]|$)|$)",
+                    after,
+                )
+            )
+            is_cont = bool(
+                re.match(
+                    r"^(?:\*{1,3}|_{1,3})?\s*(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,3})?(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b",
+                    after,
+                )
+            )
+            if not (is_term or is_cont):
+                return set()
+            _add_xref_spec(out, canonical_xref_prefix(pref), spec)
+            if is_term:
+                terminated = True
+        else:
+            _add_xref_spec(out, canonical_xref_prefix(pref), spec)
         pos += m.end()
-        m_sep = re.match(r"^(?:\*{1,3}|_{1,2})?\s*(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,2})?", lead[pos:])
+        m_sep = re.match(r"^(?:\*{1,3}|_{1,3})?\s*(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,3})?", lead[pos:])
         if not m_sep:
             break
+        if require_delim:
+            terminated = False
         pos += m_sep.end()
-    return out
+    return out if terminated else set()
 
 
 def _extract_defined_supp_targets(supp_text: str) -> set[str]:
     """
     Extract Supplement targets actually defined by section headings (`#`–`######`) or
     emphasis caption lead-ins (`**Supplementary Table 1.**`, `***Figure S1.***`, `_Table S1._`,
-    `> **Supplementary Table 1.**`), ignoring prose overviews, `*`/`-` TOC bullets, code fences,
-    tables, and embedded References. Falls back to plain-text caption lead-ins (`Supplementary Table 1: ...`)
-    ONLY when no `##`–`######` subheadings or emphasis/heading targets exist.
+    `___Table S1.___`, `[**Table S1**](#t1).`, `> **Supplementary Table 1.**`), ignoring prose
+    overviews, `*`/`-` TOC bullets, code fences, tables, and embedded References. Falls back to
+    plain-text caption lead-ins (`Supplementary Table 1: ...`) ONLY when no `##`–`######`
+    subheadings or emphasis/heading targets exist.
     """
     clean = strip_references_section(strip_yaml_frontmatter(supp_text))
     defined: set[str] = set()
@@ -1027,7 +1107,9 @@ def _extract_defined_supp_targets(supp_text: str) -> set[str]:
         s_unq = re.sub(r"^(?:>\s*)+", "", s)
         if not s_unq or s_unq.startswith("|") or LIST_ITEM_RE.match(ln) or LIST_ITEM_RE.match(s_unq):
             continue
-        mb = re.match(r"^(?:\*{1,3}|_{1,2})(?!\s)(.+)$", s_unq)
+        if re.match(r"^\[(?:\*{1,3}|_{1,3})(?!\s)", s_unq):
+            s_unq = MD_LINK_TEXT_RE.sub(r"\1", s_unq)
+        mb = re.match(r"^(?:\*{1,3}|_{1,3})(?!\s)(.+)$", s_unq)
         if mb:
             cap = MD_LINK_TEXT_RE.sub(r"\1", mb.group(1))
             defined.update(_extract_leading_xrefs(cap, require_delim=True))
@@ -1426,6 +1508,144 @@ def _strip_non_markup_stars(text_s: str) -> str:
     return "".join(out_parts)
 
 
+_CURRENCY_AT_RE = re.compile(
+    r"\$(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
+    r"(?=[\s,.;:)\]\–\-—/\*+?!\"”'’]|$)"
+)
+_CURRENCY_PREV_OK_RE = re.compile(r"(?:^|[\s(\[—–\-+/≈~\"“'‘\*:<>≤≥]|(?:US|USD|CA|CAD|AU|AUD|NZ|HK|SG))$")
+_MATH_BARE_FUNCS = frozenset({
+    "sqrt", "sinh", "cosh", "tanh", "asin", "acos", "atan", "sign", "norm", "rank",
+    "mean", "corr", "prob", "logit", "expit", "atan2", "argmax", "argmin", "softmax", "sigmoid",
+})
+
+
+def _math_delims_balanced(inner: str) -> bool:
+    """Return True if `()`/`[]` nesting in `inner` closes cleanly (allowing half-open math intervals `[0, 1)`)."""
+    depth = 0
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+            if depth < 0:
+                return False
+        i += 1
+    return depth == 0
+
+
+def _looks_like_currency_prose(inner: str) -> bool:
+    """Return True if a digit-starting `$inner$` contains non-math prose words (`$50–100 per genome ... 12.4$`)."""
+    stripped = re.sub(r"\\[A-Za-z]+", " ", inner)
+    for _ in range(2):
+        stripped = re.sub(r"\{[^{}]*\}", " ", stripped)
+    words = [w for w in re.findall(r"(?<![A-Za-z])[a-z]{2,}(?![A-Za-z])", stripped) if w not in _MATH_BARE_FUNCS]
+    return len(words) >= 2 or any(len(w) >= 4 for w in words)
+
+
+def _math_spans(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping (start, end) spans for display `$$...$$` and inline `$...$` math (ignoring inline code and currency)."""
+    masked = re.sub(r"`[^`\n]+`", lambda m: " " * len(m.group(0)), text)
+    spans: list[tuple[int, int]] = []
+    buf = list(masked)
+    for dm in re.finditer(r"\$\$[\s\S]+?\$\$", masked):
+        spans.append((dm.start(), dm.end()))
+        for k in range(dm.start(), dm.end()):
+            if buf[k] != "\n":
+                buf[k] = " "
+    s = "".join(buf)
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "$":
+            j = i + 1
+            while j < n and s[j] != "\n":
+                if s[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if s[j] == "$":
+                    break
+                j += 1
+            if j < n and s[j] == "$" and j > i + 1:
+                inner = s[i + 1:j]
+                starts_digit = inner[0].isdigit()
+                next_is_digit = j + 1 < n and s[j + 1].isdigit()
+                if (
+                    not inner[0].isspace()
+                    and not inner[-1].isspace()
+                    and _math_delims_balanced(inner)
+                    and not (starts_digit and next_is_digit)
+                    and not (starts_digit and inner[-1] in "—–,;:/")
+                    and not (starts_digit and _looks_like_currency_prose(inner))
+                ):
+                    spans.append((i, j + 1))
+                    i = j + 1
+                    continue
+            m_curr = _CURRENCY_AT_RE.match(s, i)
+            if m_curr and _CURRENCY_PREV_OK_RE.search(s[max(0, i - 4):i]):
+                i = m_curr.end()
+                continue
+        i += 1
+    return spans
+
+
+def _strip_inline_math_and_currency(s: str) -> str:
+    """Linear O(N) scanner replacing inline LaTeX `$...$` with `math` and currency literals with `curr`."""
+    out: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(s[i:i + 2])
+            i += 2
+            continue
+        if ch == "$":
+            # Scan to next unescaped `$` on the same line
+            j = i + 1
+            while j < n and s[j] != "\n":
+                if s[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if s[j] == "$":
+                    break
+                j += 1
+            if j < n and s[j] == "$" and j > i + 1:
+                inner = s[i + 1:j]
+                starts_digit = inner[0].isdigit()
+                next_is_digit = j + 1 < n and s[j + 1].isdigit()
+                is_math = (
+                    not inner[0].isspace()
+                    and not inner[-1].isspace()
+                    and _math_delims_balanced(inner)
+                    and not (starts_digit and next_is_digit)
+                    and not (starts_digit and inner[-1] in "—–,;:/")
+                    and not (starts_digit and _looks_like_currency_prose(inner))
+                )
+                if is_math:
+                    out.append("math")
+                    i = j + 1
+                    continue
+            # Not valid inline math — check if it is a standalone currency literal
+            m_curr = _CURRENCY_AT_RE.match(s, i)
+            if m_curr and _CURRENCY_PREV_OK_RE.search(s[max(0, i - 4):i]):
+                out.append("curr")
+                i = m_curr.end()
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _check_markup_issues_in_span(span: str) -> list[str]:
     """Return list of unbalanced markup issue strings for a prose paragraph or Markdown table cell."""
     found: list[str] = []
@@ -1436,37 +1656,14 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     no_math = re.sub(r"\$\$[\s\S]+?\$\$", "math", clean_p)
     if "$$" in no_math:
         found.append("unbalanced_display_math")
-    # Pass 1a: plain numeric inline LaTeX literals (`$0.05$`, `$-1.5$`, `$100%$`)
-    no_math = re.sub(
-        r"(?<!\\)\$[-+−–]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?(?<!\\)\$(?![0-9])",
-        "math",
-        no_math,
-    )
-    # Pass 1b: digit-starting inline LaTeX formulas (`$1 - R^2$`, `$1 - (1 - p)^n$`, `$0.5 / (1 + x)$`, `$1/2$`, `$1:1$`, `$0, 1$`)
-    # Require a math operator right after the leading number and allow balanced single-level parens without spanning currency prose.
-    no_math = re.sub(
-        r"(?<!\\)\$\d+(?:\.\d+)?\s*(?:[-+–−](?!\$)|[*=<>^_\\:]|/\d|/\s*\(|,\s+\d)"
-        r"(?:\\.|[^$\n();[\]]|\([^$\n()[\]]*\))*?(?<!\s)(?<!\\)\$(?![0-9])",
-        "math",
-        no_math,
-    )
-    # Pass 2: currency literals (`$5`, `$50K`, `$1,000`, `$500/genome`, `$10-$20`, `-$50`, `US$500`, `<$5`)
-    no_math = re.sub(
-        r"(?:^|(?<=[\s(\[—–\-+/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥])|(?<=(?:US|CA|AU|NZ|HK)))(?<!\\)"
-        r"\$(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
-        r"(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[-+–−*/=<>^\\])",
-        "curr",
-        no_math,
-    )
-    # Pass 3: general inline LaTeX math (`$P < 0.01$`, `$<$0.05`, `12.4$\pm$0.3`, `$\sim$5-fold`)
-    no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", "math", no_math)
+    no_math = _strip_inline_math_and_currency(no_math)
     _ep_unit = r"(?:%|\s?(?:[kKMB]|bp|kb|Mb|Gb|aa|nt|min|hrs?|k?Da|[kcdmunpfµμ]?[gLlmMsV]|[kcdmunpfµμ]?mol)(?:/[A-Za-zµμ]{1,4})?)"
     _ep_num = (
         r"(?:10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
         r"|(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)|[eE][-+]?\d+)?)"
         rf"{_ep_unit}?"
     )
-    _ep = rf"(?:[-+−–]?{_ep_num}|[-+−–]?(?:∞|inf|Inf|INF))"
+    _ep = rf"(?:[-+−–]?{_ep_num}|[-+−–]?math{_ep_unit}?|[-+−–]?(?:∞|inf|Inf|INF))"
     no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
     no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
     if no_intervals.count("(") != no_intervals.count(")"):
@@ -1543,7 +1740,14 @@ def _iter_gfm_tables(text: str) -> list[tuple[tuple[int, str], tuple[int, str], 
             flush_tbl()
             pending_header = None
             continue
+        if not in_display_math and s.startswith("$$") and s.count("$$") == 1:
+            in_display_math = True
+            flush_tbl()
+            pending_header = None
+            continue
         if in_display_math:
+            if s.endswith("$$") and s.count("$$") == 1:
+                in_display_math = False
             continue
         if cur_header is None:
             if pending_header is not None and _GFM_SEP_RE.match(s):
