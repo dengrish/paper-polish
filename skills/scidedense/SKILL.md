@@ -36,10 +36,17 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
      - **Keep quantified (1–2 Core Headline Results):** the core findings (kept
        with full Rule-1 numbers) and their linked Main Figure panels.
      - **Propose moving to Supplement (what + target Note/Table + why):** each
-       supporting, sensitivity, or ablation analysis proposed to move, *why* it
-       is secondary to the subsection's story, and the **1-sentence qualitative
-       takeaway** (direction, null/`NS` status, scope/caveat, exact Supplement
-       pointer) that stays in Main Text.
+       supporting, sensitivity, or ablation analysis—plus **refuted alternative
+       explanations, ruled-out confounders, and failed/dead-end exploratory
+       attempts** accumulated over revision rounds—proposed to move, *why* it is
+       secondary to the subsection's story, and the **1-sentence (or brief
+       clause) qualitative takeaway** (direction, null/`NS` status, scope/caveat,
+       exact Supplement pointer) that stays in Main Text (purely obsolete
+       exploratory dead ends may be archived wholly in the Supplement when
+       explicitly approved in the plan, preserving 100% numeric conservation).
+       **Do not bury core falsifications, primary negative controls, or boundary
+       conditions limiting the paper's own main claim**—keep those clearly
+       stated in Main Text.
      - **Propose promoting / restoring from Supplement (if any + why):** flag
        any Supplement result that should move (back) into Main Text—either
        because **(a) a Results subsection became too thin** (`< 1–2` quantified
@@ -83,7 +90,9 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
 
 1. **Zero dropped claims, controls, or caveats.** Every finding, negative
    control, `NS` flag, sensitivity caveat, baseline, and protocol qualifier
-   stays in Main Text even when secondary statistics relocate.
+   stays in Main Text even when secondary statistics relocate *(purely obsolete
+   exploratory dead ends may be archived wholly in the Supplement only when
+   explicitly approved in a Focus Plan, with 100% numeric conservation)*.
 2. **100% numeric conservation and exact binding.** Every non-redundant number
    lifted from Main Text must live in a cited Supplementary Table/Note or
    Methods section, verified by [scripts/audit_numbers.py](./scripts/audit_numbers.py).
@@ -116,11 +125,11 @@ Evaluate each parenthetical and numeric expression in Main Text in order:
 - **Anchor denominators** establishing scale once per section (samples, cohorts).
 - **Direct contrast pairs** showing direction and magnitude (`64.2% vs. 41.8%`,
   `18 of 20 vs. 5 of 20`).
-- **Falsification, caveats, and null bounds** (`0 of 12`, `*P* = 0.41 NS`,
-  borderline *P*-values in `0.05–0.10`, primary-threshold null *P*-values,
-  sub-chance failure ranges, per-unit caveats such as per-sample medians,
-  headline range endpoints, borderline 95% CI without *P*, selection baselines,
-  scope/protocol qualifiers).
+- **Falsification, caveats, and null bounds on core claims/controls** (`0 of 12`,
+  `*P* = 0.41 NS`, borderline *P*-values in `0.05–0.10`, primary-threshold null
+  *P*-values, sub-chance failure ranges, per-unit caveats such as per-sample
+  medians, headline range endpoints, borderline 95% CI without *P*, selection
+  baselines, scope/protocol qualifiers).
 - **One explicit pointer** per de-densified paragraph to the exact Supplementary
   Note or Table holding its relocated values.
 
