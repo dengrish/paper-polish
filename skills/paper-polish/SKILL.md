@@ -38,7 +38,7 @@ without editing.
    `Discussion` via surgical `edit_file` calls (never full-file `write_file`).
    Leave `Methods`, `Figure Legends`, `Tables`, and `References` untouched
    unless (a) requested, (b) fixing a logged, raw-data-verified factual/typo
-   bug, or (c) moving a single displaced first acronym expansion into `Methods`
+   bug, or (c) moving a displaced first acronym expansion into `Methods`
    when Pass 1 removes its only Main-Text occurrence (respecting any `Methods`
    word cap).
 3. **Large-file hygiene (`>60 KB`).** Read body sections in chunks; inspect
@@ -92,16 +92,16 @@ echo "RUN_TMP=$PP_TMP"
   - *Standard `FULL`:* run `scidedense`'s full surgical workflow.
   - *`focus` mode:* follow `scidedense/SKILL.md`'s Focus Plan approval workflow and display-item/order hard gates, executing **all** approved numeric edits—including `Abstract` and `Discussion` rebalancing—inside Pass 1 before snapshotting `pass1_draft.md`.
 - **Post-Pass-1 checks (whenever Pass 1 edits):**
-  1. Run `audit_numbers.py --show-all --strict-conservation` from `<run_tmp>/baseline_draft.md` to `<draft_path>` (pass `--old-supp /dev/null` for brand-new Supplements; use two-phase dry-check first on large Supplements) until `0` substantive `unaccounted` drops, `0` unintended `partial_count_drops`, and `0` typos/sign/unit flips in `added_or_mutated` (verifying promoted `[in supp]` / `[from old supp]` / `(higher: ...)` values against `supp:` snippets).
+  1. Run `audit_numbers.py --show-all --strict-conservation` from `<run_tmp>/baseline_draft.md` to `<draft_path>` (pass `--old-supp /dev/null` for brand-new Supplements; use two-phase dry-check first on large Supplements) until `0` `unaccounted` drops (`exit 0`), `0` unintended `partial_count_drops`, and `0` typos/sign/unit flips in `added_or_mutated` (verifying promoted `[in supp]` / `[from old supp]` / `(higher: ...)` values against `supp:` snippets).
   2. Re-run `check_integrity.py --preflight --new "<draft_path>" ...` to record **`After Pass 1`** metrics and check if Pass 2 can narrow from `FULL` to `SURGICAL`.
 - **Always** snapshot `cp "<draft_path>" "<run_tmp>/pass1_draft.md"` before Pass 2 (even after 0 edits).
 
 ### Scientific-Register Overrides for Passes 2–3
 Apply whenever companion defaults conflict:
-- **Scope & headings:** Follow Core Scope #2 & #4 (not report-only, not full-file overwrite); never rewrite `# Title` or `###` headings unless asked (`humanizer` §20).
+- **Scope & headings:** Follow Core Scope #2–#4 (not report-only, not full-file overwrite); never rewrite `# Title` or `###` headings unless asked (`humanizer` §20).
 - **Dashes & punctuation:** Zero body em dashes (`—`); keep en dashes (`–`) for ranges, intervals, and equal compounds (`1–150 m`, `dose–response`), preserve Unicode minus (`−`), forbid spaced parenthetical en dashes (` – `), and never replace dashes with parentheses (`sciwrite` Pass 3 em-dash advice, `humanizer` §8).
 - **Register & vocabulary:** Keep non-causal phrasing (`associated with`, `linked to`, `tied to`, `correlated with`; `humanizer` §14), substantive mechanistic/falsification contrasts (`not X, but Y` / `X rather than Y`; `humanizer` §1), domain-accurate verbs (`functions as`, `represents`, `maintains`, `refers to`; `humanizer` §18), scientific predicate compounds (`humanizer` §10), provenance signposting (`humanizer` §25), and domain terms (`humanizer` §12); formal register (no contractions/asides); never invent details.
-- **Formatting, acronyms & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins, vectors; `humanizer` §19), dual `Abstract` + Main-Text first-use acronym definitions (`summary-paragraph.md`, `scidedense` same-file duplicate drop), existing heading casing/quotes (`humanizer` §21), and UK/US spelling.
+- **Formatting, acronyms & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins, vectors; `humanizer` §19), dual `Abstract` + Main-Text first-use acronym definitions (`summary-paragraph.md`, `scidedense` same-file duplicate drop), existing heading casing/quotes (`humanizer` §20–21), and UK/US spelling.
 - **Number, claim & venue lock:** Preserve Pass-1 locked numbers, citations, and claims/caveats—never cut `Abstract`/`Results`/`Discussion` numbers or re-round sig figs in Pass 2 (`section-guidance.md` L60/L72, `summary-paragraph.md` Step 5); treat `summary-paragraph.md` move/budget findings and `section-guidance.md` structure gaps as **advisory notes**; override `humanizer` **Steps 2 & 4** (do not reorder/merge paragraphs or cut sentences if that drops claims or breaks citation/acronym order).
 
 ### Pass 2 — Scientific Clarity & Consistency (`sciwrite`)
@@ -138,7 +138,7 @@ python3 "<scidedense_dir>/scripts/audit_numbers.py" --show-all --strict-conserva
   --old "<run_tmp>/baseline_supp/01_<basename>" --new "<supp_path>" [--supp "<draft_path>"]
 ```
 - **Checks 1, 2 & 4 gates:** Must exit `0` (`0` `unaccounted`, and `0` unintended `partial_count_drops` in Check 4); a non-zero exit is allowed **only** when every `unaccounted`/mutated token is an explicitly logged, raw-data-verified, Layer-B-confirmed Pass-5 fix. If Pass 4 fixes a Pass-1 numeric defect (restoring over-trimmed baseline numbers or correcting a Pass-1 sign/unit/transcription/promotion error), patch **only** that clause into `pass1_draft.md`—never `cp "<draft_path>" "<run_tmp>/pass1_draft.md"`—and re-verify Checks 1 & 2.
-- **Check 3 boundary:** Hard `BLOCKER`s (`exit 1`) = dropped/unresolved citations, dropped body/narrative/full-file Fig/Supp cross-refs, newly missing Supplement targets vs. `--old-supp`, newly unbalanced structural delimiters (backticks, `$$`, `()`, `[]`) in draft or `--supp` (incl. confirmed table cells), and newly malformed GFM tables in draft or `--supp`. Advisory `WARNING`s (emphasis `*`/`**`, acronyms, citation/display-item order, mixed spelling, AI tells, em dashes, spaced en dashes ` – `, `>60w` sentences) go to Layer B.
+- **Check 3 boundary:** Hard `BLOCKER`s (`exit 1`) = dropped / newly unresolved citations, dropped body/narrative/full-file Fig/Supp cross-refs, newly missing Supplement targets vs. `--old-supp`, newly unbalanced structural delimiters (backticks, `$$`, `()`, `[]`) in draft or `--supp` (incl. confirmed table cells), and newly malformed GFM tables in draft or `--supp`. Advisory `WARNING`s (emphasis `*`/`**`, acronyms, citation/display-item order, uncited `REFERENCES.md` entries, mixed spelling, AI tells, em dashes, spaced en dashes ` – `, `>60w` sentences) go to Layer B.
 
 #### Layer B — Fresh-Context Adversarial Diff Review
 Skip only if **both** `baseline_draft -> final_draft` and every `baseline_supp -> final_supp` have empty diffs. Otherwise invoke a **fresh read-only subagent** (e.g. `research`; fallback: inline diff audit):

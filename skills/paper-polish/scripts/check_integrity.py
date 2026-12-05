@@ -53,9 +53,12 @@ CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 # Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, subpanel lists, Oxford commas).
 # `_XCOMMA_FOLLOW` prevents bare comma-clauses (`Tables 1–2, 10g was administered`, `Figs. 1–2, 15 catalysts`) from chaining.
 # `_XAND_GUARD` rejects quantifier/unit continuations after `and` (`and 20 cohorts`, `and 20 galaxies`, `and 20x coverage`) without a closed verb allowlist.
+_XWS = r"(?:[ \t]+|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
+_XWS_OPT = r"(?:[ \t]*|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
-_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z]))"
-_XITEM = rf"{_XID}(?:\s*[–\-]\s*{_XID})?"
+_XID_PANEL = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])"
+_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z]))"
+_XITEM = rf"{_XID}(?:[ \t]*[–\-][ \t]*{_XID})?"
 _XCOMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
 _XAND_VERBS = (
     r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
@@ -67,34 +70,41 @@ _XAND_VERBS = (
     r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
     r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
     r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
+    r"|yields|reports|lists|tracks|spans|supports|matches|plots|maps|ranks|tests|tabulates|documents"
+)
+_XAND_ADJ = (
+    r"independent|additional|extra|total|distinct|other|more|new|separate"
+    r"|bacterial|viral|phage|human|clinical|mouse|murine|animal|patient|genomic|microbial|environmental"
+    r"|biological|experimental|synthetic|wild-type|matched|paired|unpaired|held-out|external|internal"
+    r"|unique|complete|clean|valid|verified|primary|secondary|control|wild|native|known|novel|random|global|local|public|raw|filtered|non-redundant"
 )
 _XAND_GUARD = (
     r"(?!\s*(?:°[CF]?|Å|Ω)"
     r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
-    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|pp|"
-    r"of\s+which|out\s+of)\b"
-    r"|(?:(?:independent|additional|extra|total|distinct|other|more|new|separate)\s+)?"
+    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|aa|nt|pp|"
+    r"thousand|million|billion|of\s+which|out\s+of)\b"
+    rf"|(?:(?:{_XAND_ADJ})\s+)?"
     rf"(?!(?:{_XAND_VERBS})\b)"
     r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
-    r"|(?<=\d{2}[xX])\s+[a-z])"
+    r"|(?<=\d[xX])\s+[a-z])"
 )
 XREF_PLURAL_RE = re.compile(
     r"\b("
-    r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
-    r"|Supplementary\s+(?:Figs\.?|Figures|Tables|Notes)"
-    r"|Supp\.?\s*(?:Figs\.?|Figures|Tables|Notes)"
+    rf"Extended{_XWS}Data{_XWS}(?:Figs\.?|Figures|Tables)"
+    rf"|Supplementary{_XWS}(?:Figs\.?|Figures|Tables|Notes)"
+    rf"|Supp\.?{_XWS_OPT}(?:Figs\.?|Figures|Tables|Notes)"
     r"|Figs\.?|Figures|Tables"
-    r")\s*"
-    rf"({_XITEM}(?:\s*,\s*{_XITEM}{_XCOMMA_FOLLOW})*(?:\s*(?:,\s*and\b|\band\b)\s*{_XITEM}{_XAND_GUARD})?)"
+    rf"){_XWS_OPT}"
+    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XITEM}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM}{_XAND_GUARD})?)"
 )
 XREF_SINGULAR_RE = re.compile(
     r"\b("
-    r"Extended\s+Data\s+(?:Fig\.?|Figure|Table)"
-    r"|Supplementary\s+(?:Fig\.?|Figure|Table|Note)"
-    r"|Supp\.?\s*(?:Fig\.?|Figure|Table|Note)"
+    rf"Extended{_XWS}Data{_XWS}(?:Fig\.?|Figure|Table)"
+    rf"|Supplementary{_XWS}(?:Fig\.?|Figure|Table|Note)"
+    rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure|Table|Note)"
     r"|Fig\.?|Figure|Table"
-    r")\s*"
-    rf"({_XITEM})"
+    rf"){_XWS_OPT}"
+    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XID_PANEL}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XID_PANEL}{_XAND_GUARD})?)"
 )
 
 # Advisory parenthetical acronym detector (`(AUC)`, `(RNA-seq)`, `(FDR: 5%)`, `[O/E]`)
@@ -532,13 +542,14 @@ def is_structural_paren(inner: str) -> bool:
     return bool(_STRUCTURAL_ACR_RE.match(s) or _STRUCTURAL_XREF_RE.match(s))
 
 
-_INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[−\-–+]?\d+\}?")
+_INLINE_ASCII_SUB_BEFORE_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])_(?:\{[^}\n]+\}|[A-Za-z0-9]+)(?=\^)")
+_INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?(?:[−\-–+]?\d+|\d+[−\-–+])\}?")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
 _HTML_SYMBOL_SUP_RE = re.compile(
     r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*(?:[−\-–+]?\d+|\d+[−\-–+])\s*</sup>",
     re.IGNORECASE,
 )
-_HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
+_HTML_SUB_SPAN_RE = re.compile(r"<sub>(?:(?!</?sub\b)[^\n])*?</sub>", re.IGNORECASE)
 _INLINE_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?:"
     r"10(?:\^\{?[−\-–+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
@@ -565,6 +576,7 @@ def _count_inline_numbers(s: str) -> int:
     plain = XREF_PLURAL_RE.sub(" ", plain)
     plain = XREF_SINGULAR_RE.sub(" ", plain)
     plain = _INLINE_AUX_XREF_RE.sub(" ", plain)
+    plain = _INLINE_ASCII_SUB_BEFORE_SUP_RE.sub("", plain)
     plain = _INLINE_SYMBOL_SUP_RE.sub("", plain)
     return len(_INLINE_NUM_RE.findall(plain))
 
@@ -920,6 +932,23 @@ def find_out_of_order_xrefs(text: str) -> dict[str, list[dict]]:
     return out
 
 
+def _split_heading_isolated_chunks(text: str) -> list[str]:
+    """Keep `#` heading lines isolated from adjacent lines so multi-line xref regexes never jump from a heading into body prose."""
+    chunks: list[str] = []
+    buf: list[str] = []
+    for ln in text.splitlines(keepends=True):
+        if ln.lstrip().startswith("#"):
+            if buf:
+                chunks.append("".join(buf))
+                buf = []
+            chunks.append(ln)
+        else:
+            buf.append(ln)
+    if buf:
+        chunks.append("".join(buf))
+    return chunks
+
+
 def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
     """Extract canonical base targets (ignoring YAML/HTML comments/code fences/## References, keeping link labels)."""
     no_refs = strip_references_section(strip_yaml_frontmatter(text))
@@ -928,14 +957,15 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
         clean = INLINE_CODE_RE.sub(" ", clean)
     bases: set[str] = set()
     # Match plural multi-number specs first, masking them so singular regex doesn't re-match inside them
-    occupied: list[tuple[int, int]] = []
-    for m in XREF_PLURAL_RE.finditer(clean):
-        occupied.append((m.start(), m.end()))
-        _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
-    for m in XREF_SINGULAR_RE.finditer(clean):
-        if any(s <= m.start() < e for s, e in occupied):
-            continue
-        _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
+    for chunk in _split_heading_isolated_chunks(clean):
+        occupied: list[tuple[int, int]] = []
+        for m in XREF_PLURAL_RE.finditer(chunk):
+            occupied.append((m.start(), m.end()))
+            _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
+        for m in XREF_SINGULAR_RE.finditer(chunk):
+            if any(s <= m.start() < e for s, e in occupied):
+                continue
+            _add_xref_spec(bases, canonical_xref_prefix(m.group(1)), m.group(2))
     return bases
 
 
@@ -950,13 +980,16 @@ def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
             break
         after = sub[m.end():]
         if require_delim and not re.match(
-            r"^(?:\*{1,3}|_{1,2})?(?:\s*(?:[.:|—–\-(]|(?:,\s*and|\band|,|;)\s+(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)|$)",
+            r"^(?:\*{1,3}|_{1,2})?(?:"
+            r"\s*(?:[.:|—–\-]|(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,2})?(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)"
+            r"|\s*\([^)\n]{1,60}\)(?:\*{1,3}|_{1,2})?\s*(?:[.:|—–\-]|$)"
+            r"|$)",
             after,
         ):
             break
         _add_xref_spec(out, canonical_xref_prefix(m.group(1)), m.group(2))
         pos += m.end()
-        m_sep = re.match(r"^(?:\*{1,3}|_{1,2})?\s*(?:,\s*and|\band|,|;)\s+", lead[pos:])
+        m_sep = re.match(r"^(?:\*{1,3}|_{1,2})?\s*(?:,\s*and|\band|,|;)\s+(?:\*{1,3}|_{1,2})?", lead[pos:])
         if not m_sep:
             break
         pos += m_sep.end()
@@ -996,7 +1029,8 @@ def _extract_defined_supp_targets(supp_text: str) -> set[str]:
             continue
         mb = re.match(r"^(?:\*{1,3}|_{1,2})(?!\s)(.+)$", s_unq)
         if mb:
-            defined.update(_extract_leading_xrefs(mb.group(1), require_delim=True))
+            cap = MD_LINK_TEXT_RE.sub(r"\1", mb.group(1))
+            defined.update(_extract_leading_xrefs(cap, require_delim=True))
             continue
         if not has_sub_heading:
             plain_defined.update(_extract_leading_xrefs(s_unq, require_delim=True))
@@ -1402,24 +1436,35 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     no_math = re.sub(r"\$\$[\s\S]+?\$\$", "math", clean_p)
     if "$$" in no_math:
         found.append("unbalanced_display_math")
-    # Pass 1: unambiguous digit-starting inline LaTeX math (`$1 - R^2$`, `$1 - \alpha$`, `$1/2$`, `$1:1$`, `$0, 1$`)
+    # Pass 1a: plain numeric inline LaTeX literals (`$0.05$`, `$-1.5$`, `$100%$`)
     no_math = re.sub(
-        r"(?<!\\)\$\d(?:\\.|[^$\n();])*?(?:[-+–−*=<>^_\\:]|/\d|,\s*\d)(?:\\.|[^$\n();])*?(?<!\s)(?<!\\)\$(?![0-9])",
+        r"(?<!\\)\$[-+−–]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?(?<!\\)\$(?![0-9])",
         "math",
         no_math,
     )
-    # Pass 2: currency literals (`$5`, `$50K`, `$500/genome`, `$10-$20`, `-$50`, `US$500`, `<$5`)
+    # Pass 1b: digit-starting inline LaTeX formulas (`$1 - R^2$`, `$1 - (1 - p)^n$`, `$0.5 / (1 + x)$`, `$1/2$`, `$1:1$`, `$0, 1$`)
+    # Require a math operator right after the leading number and allow balanced single-level parens without spanning currency prose.
     no_math = re.sub(
-        r"(?:^|(?<=[\s(\[—–\-+/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥])|(?<=(?:US|CA|AU|NZ|HK)))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kKMBT])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
+        r"(?<!\\)\$\d+(?:\.\d+)?\s*(?:[-+–−](?!\$)|[*=<>^_\\:]|/\d|/\s*\(|,\s+\d)"
+        r"(?:\\.|[^$\n();[\]]|\([^$\n()[\]]*\))*?(?<!\s)(?<!\\)\$(?![0-9])",
+        "math",
+        no_math,
+    )
+    # Pass 2: currency literals (`$5`, `$50K`, `$1,000`, `$500/genome`, `$10-$20`, `-$50`, `US$500`, `<$5`)
+    no_math = re.sub(
+        r"(?:^|(?<=[\s(\[—–\-+/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥])|(?<=(?:US|CA|AU|NZ|HK)))(?<!\\)"
+        r"\$(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
+        r"(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[-+–−*/=<>^\\])",
         "curr",
         no_math,
     )
     # Pass 3: general inline LaTeX math (`$P < 0.01$`, `$<$0.05`, `12.4$\pm$0.3`, `$\sim$5-fold`)
     no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", "math", no_math)
+    _ep_unit = r"(?:%|\s?(?:[kKMB]|bp|kb|Mb|Gb|aa|nt|min|hrs?|k?Da|[kcdmunpfµμ]?[gLlmMsV]|[kcdmunpfµμ]?mol)(?:/[A-Za-zµμ]{1,4})?)"
     _ep_num = (
         r"(?:10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
-        r"|(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)"
-        r"(?:%|\s?(?:[kKMB]|bp|kb|Mb|Gb|aa|nt|ms|s|min|hr|hrs|nm|µm|mm|cm|m|km|mg|g|kg|mL|L|mM|µM|nM|Da|kDa))?"
+        r"|(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)|[eE][-+]?\d+)?)"
+        rf"{_ep_unit}?"
     )
     _ep = rf"(?:[-+−–]?{_ep_num}|[-+−–]?(?:∞|inf|Inf|INF))"
     no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
@@ -1842,7 +1887,7 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
     spaced_en_cnt = 0
     spaced_en_lines: list[int] = []
     for line_no, para in iter_paragraphs(new_text, body_only=True):
-        c_en = INLINE_CODE_RE.sub("", para).count(" – ")
+        c_en = INLINE_CODE_RE.sub("code", para).count(" – ")
         if c_en:
             spaced_en_cnt += c_en
             spaced_en_lines.append(line_no)

@@ -35,13 +35,14 @@ MINUS_TRANS = str.maketrans({"−": "-", "—": " ", "μ": "µ"})
 
 # Strip non-data superscripts/subscripts on statistical/biological symbols (e.g. *R*², R^2, s^{-1}, *R*<sup>2</sup>, *t*<sub>1/2</sub>)
 SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
-SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[-+]?\d+\}?")
+_ASCII_SUB_BEFORE_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])_(?:\{[^}\n]+\}|[A-Za-z0-9]+)(?=\^)")
+SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?(?:[-+]?\d+|\d+[-+])\}?")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([-+–]?\d+)\s*</sup>", re.IGNORECASE)
 _HTML_SYMBOL_SUP_RE = re.compile(
     r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*(?:[-+–]?\d+|\d+[-+–])\s*</sup>",
     re.IGNORECASE,
 )
-_HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
+_HTML_SUB_SPAN_RE = re.compile(r"<sub>(?:(?!</?sub\b)[^\n])*?</sub>", re.IGNORECASE)
 
 # Normalize Unicode superscript exponents & LaTeX braces on base 10
 # (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2x10⁻⁵ -> 2x10^-5, 2X10^{-5} -> 2X10^-5, 2\times10^{-5} -> 2×10^-5)
@@ -135,11 +136,13 @@ NON_BODY_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
+_XWS = r"(?:[ \t]+|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
+_XWS_OPT = r"(?:[ \t]*|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
-_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])"
-_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])"
+_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])"
+_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d|,\d{3}(?!\d)|-(?!S\d)[A-Za-z])"
 _ANY_XREF_TOK = rf"(?:{_PANEL_TOK}|{_PLAIN_XREF_TOK})"
-_ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:\s*[–\-]\s*{_ANY_XREF_TOK})?"
+_ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:[ \t]*[–\-][ \t]*{_ANY_XREF_TOK})?"
 _XREF_COMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
 _XREF_AND_VERBS = (
     r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
@@ -151,38 +154,45 @@ _XREF_AND_VERBS = (
     r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
     r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
     r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
+    r"|yields|reports|lists|tracks|spans|supports|matches|plots|maps|ranks|tests|tabulates|documents"
+)
+_XREF_AND_ADJ = (
+    r"independent|additional|extra|total|distinct|other|more|new|separate"
+    r"|bacterial|viral|phage|human|clinical|mouse|murine|animal|patient|genomic|microbial|environmental"
+    r"|biological|experimental|synthetic|wild-type|matched|paired|unpaired|held-out|external|internal"
+    r"|unique|complete|clean|valid|verified|primary|secondary|control|wild|native|known|novel|random|global|local|public|raw|filtered|non-redundant"
 )
 _XREF_AND_GUARD = (
     r"(?!\s*(?:°[CF]?|Å|Ω)"
     r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
-    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|pp|"
-    r"of\s+which|out\s+of)\b"
-    r"|(?:(?:independent|additional|extra|total|distinct|other|more|new|separate)\s+)?"
+    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|aa|nt|pp|"
+    r"thousand|million|billion|of\s+which|out\s+of)\b"
+    rf"|(?:(?:{_XREF_AND_ADJ})\s+)?"
     rf"(?!(?:{_XREF_AND_VERBS})\b)"
     r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
-    r"|(?<=\d{2}[xX])\s+[a-z])"
+    r"|(?<=\d[xX])\s+[a-z])"
 )
 _XREF_PLURAL_RE = re.compile(
     r"\b(?:"
-    r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
-    r"|Supplementary\s+(?:Figs\.?|Figures|Tables|Notes)"
-    r"|Supp\.?\s*(?:Figs\.?|Figures|Tables|Notes)"
+    rf"Extended{_XWS}Data{_XWS}(?:Figs\.?|Figures|Tables)"
+    rf"|Supplementary{_XWS}(?:Figs\.?|Figures|Tables|Notes)"
+    rf"|Supp\.?{_XWS_OPT}(?:Figs\.?|Figures|Tables|Notes)"
     r"|Figs\.?|Figures|Tables"
-    r")\s*"
+    rf"){_XWS_OPT}"
     rf"{_ANY_XREF_ITEM}"
-    rf"(?:\s*,\s*{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})*"
-    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_ANY_XREF_ITEM}{_XREF_AND_GUARD})?"
+    rf"(?:{_XWS_OPT},{_XWS_OPT}{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})*"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_ANY_XREF_ITEM}{_XREF_AND_GUARD})?"
 )
 _XREF_SINGULAR_RE = re.compile(
     r"\b(?:"
-    r"Extended\s+Data\s+(?:Fig\.?|Figure|Table)"
-    r"|Supplementary\s+(?:Fig\.?|Figure|Table|Note)"
-    r"|Supp\.?\s*(?:Fig\.?|Figure|Table|Note)"
+    rf"Extended{_XWS}Data{_XWS}(?:Fig\.?|Figure|Table)"
+    rf"|Supplementary{_XWS}(?:Fig\.?|Figure|Table|Note)"
+    rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure|Table|Note)"
     r"|Fig\.?|Figure|Table"
-    r")\s*"
+    rf"){_XWS_OPT}"
     rf"{_ANY_XREF_ITEM}"
-    rf"(?:\s*,\s*{_PANEL_TOK}{_XREF_COMMA_FOLLOW})*"
-    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_PANEL_TOK}{_XREF_AND_GUARD})?"
+    rf"(?:{_XWS_OPT},{_XWS_OPT}{_PANEL_TOK}{_XREF_COMMA_FOLLOW})*"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_PANEL_TOK}{_XREF_AND_GUARD})?"
 )
 DECADE_AGE_RE = re.compile(
     r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0\s*[–\-]\s*)?(?:[2-9]0)s\b",
@@ -322,9 +332,30 @@ def _normalize_dashes_for_numbers(text: str) -> str:
 
 
 def _mask_display_xrefs(text: str) -> str:
-    """Mask singular and plural Figure/Table/Note/Extended Data cross-references so display-item IDs are never counted as data statistics."""
-    t = _XREF_PLURAL_RE.sub(" ", text)
-    return _XREF_SINGULAR_RE.sub(" ", t)
+    """Mask singular and plural Figure/Table/Note/Extended Data cross-references without crossing heading/blank boundaries or collapsing newlines."""
+    def _preserve_nl(m: re.Match) -> str:
+        nl = m.group(0).count("\n")
+        return "\n" * nl if nl else " "
+
+    out: list[str] = []
+    buf: list[str] = []
+
+    def _flush() -> None:
+        if buf:
+            chunk = "".join(buf)
+            chunk = _XREF_PLURAL_RE.sub(_preserve_nl, chunk)
+            chunk = _XREF_SINGULAR_RE.sub(_preserve_nl, chunk)
+            out.append(chunk)
+            buf.clear()
+
+    for ln in text.splitlines(keepends=True):
+        if ln.lstrip().startswith("#"):
+            _flush()
+            out.append(ln)
+        else:
+            buf.append(ln)
+    _flush()
+    return "".join(out)
 
 
 _UNSIGNED_NUM = r"(?:(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
@@ -391,6 +422,7 @@ def preprocess_for_numbers(text: str) -> str:
     t = _HTML_SUB_SPAN_RE.sub("", t)
     t = _HTML_SYMBOL_SUP_RE.sub(r"\1", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
+    t = _ASCII_SUB_BEFORE_SUP_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)

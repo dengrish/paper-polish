@@ -2216,6 +2216,89 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(ci._count_inline_numbers("*R*<sub>adj</sub><sup>2</sup> = 0.85 and Ca<sup>2+</sup>"), 1)
         self.assertEqual(set(an.extract_numbers_with_context("Gains were 2.3-, 3.4-, and 4.5-fold.").keys()), {"2.3x", "3.4x", "4.5x"})
 
+    def test_v172_audit_blockers_majors_and_minors(self):
+        # A-B1: plain inline LaTeX decimals (`$0.05$`), parenthesized digit-starting formulas (`$1 - (1 - p)^n$`),
+        # and currency-with-comma prose (`$1,000 for [cohort A, 12.4$\pm$0.3]`) never corrupt paren/bracket balance or mask broken `(`
+        ok_latex = (
+            "## Results\n\n"
+            "At threshold $0.05$, significance held ($P < 0.01$). "
+            "We measured $1 - (1 - p)^n$, $1 - F(t)$, $1 - \\Pr(X > x)$, and $0.5 / (1 + x)$, confirming ($P < 0.05$). "
+            "Threshold ($0.05$) gave mean 12.4$\\pm$0.3. "
+            "Budget was $1,000 for [cohort A, 12.4$\\pm$0.3] and $50 per genome-wide assay (12.4$\\pm$0.3).\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(ok_latex), [])
+        broken_latex = "## Results\n\nThreshold ($0.05$) with broken (paren and ($P < 0.01$).\n"
+        self.assertEqual(len(ci.find_unbalanced_markup(broken_latex)), 1)
+        self.assertIn("unbalanced_parens", ci.find_unbalanced_markup(broken_latex)[0]["issue"])
+
+        # A-B2: xref regexes never cross `\n\n` or `#` heading boundaries, and `_mask_display_xrefs` preserves newlines
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_d, new_d, supp_d = td / "old.md", td / "new.md", td / "supp.md"
+            old_d.write_text("## Results\n\nEffect was 53.7% across 18 cohorts (P = 2.3e-5).\n")
+            new_d.write_text("## Results\n\nEffect held (see Supplementary Notes).\n")
+            supp_d.write_text("## Supplementary Notes\n\n1. Effect was 53.7% across 18 cohorts (P = 2.3e-5).\n")
+            r_cons = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-conservation", "--old", str(old_d), "--new", str(new_d), "--supp", str(supp_d)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_cons.returncode, 0, r_cons.stdout + r_cons.stderr)
+
+            # Even without blank line after heading, heading does NOT swallow next line's numbers
+            no_blank = "## Extended Data Figures\n120 cohorts showed 45.2% gain.\n"
+            self.assertEqual(set(an.extract_numbers_with_context(no_blank).keys()), {"120", "45.2%"})
+            self.assertEqual(ci.extract_xref_bases("## Supplementary Tables\n\n120 cohorts are summarized below.\n"), set())
+            # Hard-wrapped xref preserves exact 1-based line numbers
+            wrapped = "## Results\n\nSee Supplementary\nTables 1 and 2.\n\nValue 99% here.\n"
+            self.assertEqual(len(an.preprocess_for_numbers(wrapped).splitlines()), 6)
+            self.assertIn("99%", an.preprocess_for_numbers(wrapped).splitlines()[5])
+
+        # A-B3: thousands-grouped numbers after plural xrefs are NOT truncated into fake display IDs
+        self.assertEqual(
+            ci.extract_xref_bases("In Supplementary Tables 1–2, 5,426 rows and in Figs. 1–2, 1,000,000 reads mapped."),
+            {"Supplementary Table 1", "Supplementary Table 2", "Fig. 1", "Fig. 2"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("In Supplementary Tables 1–2, 5,426 rows and in Figs. 1–2, 1,671 samples.").keys()),
+            {"5426", "1671"},
+        )
+
+        # A-M1: 1-digit `5x coverage`, bio units (`aa`, `nt`, `million`), domain adjectives, and unlisted `-s` verbs (`yields`, `reports`, `spans`)
+        self.assertEqual(
+            ci.extract_xref_bases("Comparison of Figs. 1 and 2 yields higher accuracy; Tables 1 and 2 reports and spans cohorts."),
+            {"Fig. 1", "Fig. 2", "Table 1", "Table 2"},
+        )
+        self.assertEqual(
+            ci.extract_xref_bases("See Figs. 1 and 5x coverage; Supplementary Tables 1 and 50 aa sequences; Supplementary Tables 1 and 20 bacterial isolates."),
+            {"Fig. 1", "Supplementary Table 1"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("See Figs. 1 and 5x coverage; Supplementary Tables 1 and 50 aa sequences; Supplementary Tables 1 and 20 bacterial isolates.").keys()),
+            {"5x", "50", "20"},
+        )
+
+        # A-m1..m5: code-span ranges not flagged as spaced en-dashes; μ/µL/ng/mL/a×10^b intervals; Fig. 1a and 2b parity;
+        # paired/linked emphasis captions vs prose (*Fig. 1* (separate PDF) shows...); LaTeX R_{adj}^2 & nested HTML <sub>
+        code_rng = "## Results\n\nMutants spanned `L2`–`L5` and `10×`–`18×`.\n"
+        self.assertEqual(ci.check_hygiene(code_rng, code_rng)["spaced_en_dashes_body"], 0)
+        self.assertEqual(
+            ci.find_unbalanced_markup("Bins were [0, 100 μm), [0, 100 µL), [0, 100 ng/mL), and [1.5 × 10⁻⁴, 2.5 × 10⁻³).\n"),
+            [],
+        )
+        self.assertEqual(ci.extract_xref_bases("See Fig. 1a and 2b."), {"Fig. 1", "Fig. 2"})
+        self.assertEqual(ci._count_inline_numbers("See Fig. 1a and 2b."), 0)
+        self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1", "Supplementary Table 2"}, "**Supplementary Table 1** and **Supplementary Table 2.** Cohorts.\n"), [])
+        self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "**[Supplementary Table 1](#st1).** Cohorts.\n"), [])
+        self.assertEqual(
+            ci.find_missing_supp_targets({"Supplementary Fig. 1", "Supplementary Fig. 2"}, "*Supplementary Fig. 1* (separate PDF) shows profiles.\n## Supplementary Table 1\nData.\n"),
+            [],
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Fit gave R_{adj}^2 = 0.85, SO_4^{2-}, and <i>R</i><sub><i>adj</i></sub><sup>2</sup> = 0.90.").keys()),
+            {"0.85", "0.90"},
+        )
+        self.assertEqual(ci._count_inline_numbers("R_{adj}^2 = 0.85 and <i>R</i><sub><i>adj</i></sub><sup>2</sup> = 0.90"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
