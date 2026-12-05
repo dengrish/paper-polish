@@ -1877,6 +1877,188 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(hyg_em["em_dashes_new"], 1)
         self.assertTrue(ci.preflight_recommendations(hyg_em, has_supp=True)["pass3_humanizer"].startswith("SURGICAL_OR_SKIP"))
 
+    def test_v160_audit_blockers_majors_and_minors(self):
+        # A-BLOCKER-1: Standalone/trailing significance stars in confirmed table cells pass; unclosed bold/italic still caught
+        sig_tbl = (
+            "| Metric | P | Sig |\n|---|---|---|\n"
+            "| A | 0.0001 *** | *** |\n"
+            "| B | `100` *** | ** |\n"
+            "| C | (*P* < 0.001, ***) | * |\n"
+            "| D | **0.0001** * | *P* < 0.01 *** |\n"
+        )
+        self.assertEqual(ci.check_supp_integrity("", sig_tbl)["markup_unbalanced"], [])
+        bad_sig_tbl = "| A | B |\n|---|---|\n| **unclosed bold * | *unclosed italic ** |\n"
+        bad_sig_issues = [x["issue"] for x in ci.check_supp_integrity("", bad_sig_tbl)["markup_unbalanced"]]
+        self.assertEqual(len(bad_sig_issues), 4)
+        self.assertIn("table_cell:odd_bold_markers (1)", bad_sig_issues)
+        self.assertIn("table_cell:odd_italic_markers (1)", bad_sig_issues)
+
+        # A-BLOCKER-2: TOC/overview mention does NOT mask deleted Supplement sections; emptied --supp & brand-new /dev/null caught
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            draft = td / "draft.md"
+            osupp = td / "old_supp.md"
+            nsupp_del1 = td / "ns_del1.md"
+            nsupp_delall = td / "ns_delall.md"
+            nsupp_empty = td / "ns_empty.md"
+            nsupp_brandnew = td / "ns_brandnew.md"
+
+            draft.write_text("## Results\n\nSee Supplementary Tables 1–2 and Supplementary Note 1.\n")
+            overview = (
+                "# Supplementary Information\n\n"
+                "This document collects Supplementary Tables 1–2 and Supplementary Note 1.\n"
+                "- Supplementary Table 2: Overview entry\n\n"
+                "| Target | Title |\n|---|---|\n| Supplementary Table 2 | Summary |\n\n"
+            )
+            osupp.write_text(overview + "## Supplementary Table 1 | First\n\nData.\n\n## Supplementary Table 2 | Second\n\nData.\n\n## Supplementary Note 1 | Notes\n\nText.\n")
+            nsupp_del1.write_text(overview + "## Supplementary Table 1 | First\n\nData.\n\n## Supplementary Note 1 | Notes\n\nText.\n")
+            nsupp_delall.write_text(overview)
+            nsupp_empty.write_text("")
+            nsupp_brandnew.write_text("## Supplementary Table 1 | First\n\nData.\n")
+
+            r_ok = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", str(osupp), "--supp", str(osupp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+            self.assertEqual(json.loads(r_ok.stdout)["cross_references"]["missing_supp_targets"], [])
+
+            r_del1 = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", str(osupp), "--supp", str(nsupp_del1)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_del1.returncode, 1)
+            self.assertEqual(json.loads(r_del1.stdout)["cross_references"]["missing_supp_targets"], ["Supplementary Table 2"])
+
+            r_delall = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", str(osupp), "--supp", str(nsupp_delall)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_delall.returncode, 1)
+            self.assertEqual(
+                json.loads(r_delall.stdout)["cross_references"]["missing_supp_targets"],
+                ["Supplementary Note 1", "Supplementary Table 1", "Supplementary Table 2"],
+            )
+
+            r_empty = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", str(osupp), "--supp", str(nsupp_empty)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_empty.returncode, 1)
+            self.assertEqual(
+                json.loads(r_empty.stdout)["cross_references"]["missing_supp_targets"],
+                ["Supplementary Note 1", "Supplementary Table 1", "Supplementary Table 2"],
+            )
+
+            r_new = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", "/dev/null", "--supp", str(nsupp_brandnew)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_new.returncode, 1)
+            self.assertIn("Supplementary Table 2", " ".join(json.loads(r_new.stdout)["blockers"]))
+
+            # Plain-text headingless Supplement fallback works for caption lead-ins, rejects prose overview
+            self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "Supplementary Table 1: Data.\n"), [])
+            self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "See Supplementary Table 1.\n"), ["Supplementary Table 1"])
+            self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, None), [])
+
+        # A-MAJOR-1 & A-MAJOR-2 & A-MINOR-2: Truncated header/separator, gated table-cell check, trailing-cell markup, Counter multiset diff, main-draft table BLOCKER
+        trunc_hdr = "| A | B\n|---|---|\n| 1 | 2 |\n| 3 | 4 | 5 |\n"
+        self.assertEqual(len(ci._find_malformed_md_tables_with_fp(trunc_hdr)), 2)
+        trunc_sep = "| A | B |\n|---|---\n| 1 | 2 |\n| 3 | 4 | 5 |\n"
+        self.assertEqual(len(ci._find_malformed_md_tables_with_fp(trunc_sep)), 2)
+        math_norm = "## Results\n\n|f(a | b)| < 0.05 held across cohorts.\n"
+        self.assertEqual(ci._find_unbalanced_markup_with_fp(math_norm, check_table_cells=True), [])
+        trunc_bad_cell = "| A | B |\n|---|---|\n| ok | **broken bold\n"
+        self.assertEqual(len(ci._find_unbalanced_markup_with_fp(trunc_bad_cell, check_table_cells=True)), 1)
+        dup_old = "| A | B |\n|---|---|\n| 1 | 2 | 3 |\n"
+        dup_new = "| A | B |\n|---|---|\n| 1 | 2 | 3 |\n| 1 | 2 | 3 |\n"
+        self.assertEqual(len(ci.check_supp_integrity(dup_old, dup_new)["new_malformed_tables"]), 1)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            d_old, d_new = td / "old.md", td / "new.md"
+            d_old.write_text("## Results\n\n| A | B |\n|---|---|\n| 1 | 2 |\n")
+            d_new.write_text("## Results\n\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n")
+            r_mt = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_old), "--new", str(d_new)], text=True, capture_output=True)
+            self.assertEqual(r_mt.returncode, 1)
+            self.assertTrue(json.loads(r_mt.stdout)["hygiene"]["new_malformed_tables"])
+
+        # A-MAJOR-3: Display math `$$ ... $$` inside ## Methods excluded from body_only=True in both scripts
+        meth_math = "## Results\n\nBody sentence (10%).\n\n## Methods\n\n$$\nx = 1 + 2\n$$\n"
+        self.assertEqual(ci.compute_density(meth_math)["body_sentences"], 1)
+        self.assertEqual(an.prose_metrics(meth_math, body_only=True)["sentences"], 1)
+        self.assertEqual(ci.compute_density(meth_math)["body_words"], an.prose_metrics(meth_math, body_only=True)["words"])
+
+        # A-MAJOR-4: Extreme exponents never raise DecimalException or underflow to "0"
+        self.assertEqual(an.relaxed_key("1e9999999999"), "1e9999999999")
+        self.assertEqual(an.relaxed_key("1e-9999999999"), "1e-9999999999")
+        self.assertNotEqual(an.relaxed_key("1e-9999999999"), an.relaxed_key("0"))
+        ext_idx = an.build_supp_rounding_index(["1.23e-9999999999", "1.23e999999999", "0.00"])
+        self.assertEqual(an.find_higher_precision_supp_matches("1.2e-9999999999", ext_idx), [])
+        self.assertEqual(an.find_higher_precision_supp_matches("1.2e999999999", ext_idx), [])
+
+        # A-MAJOR-5: Unicode minus before SYMBOL_SUP_ASCII_RE, HTML <sup>/<sub>, 2×10⁻⁵–3×10⁻⁵%, distributed -fold
+        self.assertEqual(set(an.extract_numbers_with_context("Rate was 12 s^{−1} and range 10^–5–10^–3%.").keys()), {"12", "1e-5%", "1e-3%"})
+        self.assertEqual(
+            set(an.extract_numbers_with_context("2×10<sup>−5</sup> and <i>R</i><sup>2</sup> = 0.85 and *t*<sub>1/2</sub> = 0.183.").keys()),
+            {"2e-5", "0.85", "0.183"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("2×10⁻⁵–3×10⁻⁵% and 2×10⁻⁵–3×10⁻⁵-fold and 10³- and 10⁴-fold and -3.4- and -8.6-fold.").keys()),
+            {"2e-5%", "3e-5%", "2e-5x", "3e-5x", "1e3x", "1e4x", "-3.4x", "-8.6x"},
+        )
+
+        # A-MAJOR-6: Intro overview ranges + standalone Fig. 1 + mixed-prefix Tables 1, S1, and S2
+        ok_intro_fig1 = "## Introduction\n\nOverview (Figs. 1–5). Fig. 1 outlines the design.\n\n## Results\n\nFig. 2, Fig. 3, Fig. 4, Fig. 5.\n"
+        self.assertEqual(ci.find_out_of_order_xrefs(ok_intro_fig1), {})
+        ok_intro_only = "## Introduction\n\nOverview (Figs. 1–5).\n\n## Results\n\nFig. 2, Fig. 3, Fig. 4, Fig. 5.\n"
+        self.assertEqual(ci.find_out_of_order_xrefs(ok_intro_only), {})
+        bad_intro_mono = "## Introduction\n\nOverview (Figs. 1–5).\n\n## Results\n\nFig. 3 then Fig. 2.\n"
+        self.assertIn("Fig.", ci.find_out_of_order_xrefs(bad_intro_mono))
+        mixed_intro_ooo = "## Introduction\n\nSee Tables 1, S1, and S2.\n\n## Results\n\nTable 1, then Table S2, then Table S1.\n"
+        self.assertIn("Supplementary Table", ci.find_out_of_order_xrefs(mixed_intro_ooo))
+
+        # A-MAJOR-7: count_em_dashes_prose(body_only=True), image alt acronym masking, UBD sentence boundary & list reset
+        em_edge = (
+            "## Results\n\n"
+            "#### Table 2 — H4 heading em-dash\n\n"
+            "![Overview — alt text](fig1.png)\n"
+            "Real prose — right after image.\n\n"
+            "Wrapped paragraph starts here\n"
+            "Notes: still body — prose.\n\n"
+            "> **Figure 1.** Blockquoted — legend.\n"
+            "Real prose — right after blockquote.\n"
+        )
+        cnt_em, lines_em = ci.count_em_dashes_prose(em_edge, body_only=True)
+        self.assertEqual(cnt_em, 3)
+        self.assertEqual(lines_em, [6, 9, 12])
+
+        img_acr = "## Results\n\n![Overview of AUC](fig1.png)\n\nWe measured area under the curve (AUC).\n"
+        self.assertEqual(ci.check_acronyms(img_acr, img_acr)["used_before_defined"], [])
+        cross_sent_ubd = "## Results\n\nSee abbreviations below. CR1 outperformed standard error in cluster-robust (CR1) models.\n"
+        self.assertEqual([x["acronym"] for x in ci.check_acronyms(cross_sent_ubd, cross_sent_ubd)["used_before_defined"]], ["CR1"])
+        list_after_legend = "## Results\n\n**Figure 1.** Legend.\n- RBP was used early.\n\nLater we define receptor-binding protein (RBP).\n"
+        self.assertEqual([x["acronym"] for x in ci.check_acronyms(list_after_legend, list_after_legend)["used_before_defined"]], ["RBP"])
+
+        # A-MINOR-1, A-MINOR-4, A-MINOR-5, A-MINOR-6, A-MINOR-7
+        self.assertEqual(ci.find_unbalanced_markup("Valid n*log*, A*27*, HLA-B*27, and O(n*log n).\n"), [])
+        self.assertEqual(ci._count_inline_numbers("2×10<sup>−5</sup> and <i>R</i><sup>2</sup> = 0.85"), 2)
+        self.assertEqual(ci._count_inline_numbers("See Fig. 1, 45% of data 12% held."), 2)
+        self.assertEqual(
+            ci.find_unbalanced_markup("Costs <$5, >$10, ≤$100; $<$0.05 ($n = 20$); \\\\`code` and \\\\*italic* on [–1, 0), [.05, .10), [1,000, 2,000).\n"),
+            [],
+        )
+        self.assertEqual(len(ci.check_hygiene("Modeling[1] beat modelling.\n", "Modeling[1] beat modelling.\n")["mixed_uk_us_spelling"]), 1)
+        self.assertEqual(ci.check_hygiene("Gray[1] and (Gray, 2024) used grey bars.\n", "Gray[1] and (Gray, 2024) used grey bars.\n")["mixed_uk_us_spelling"], [])
+        with self.assertRaises(ValueError):
+            ci.load_text("git:--all:draft.md")
+        with self.assertRaises(ValueError):
+            an.load_text("git:--all:draft.md")
+        fmt_int = "The **95% CI** [12, 18] and Median `45` [32, 58] held."
+        self.assertEqual(ci.parse_citations(fmt_int), [])
+        for tok in ("12", "18", "32", "58"):
+            self.assertIn(tok, an.extract_numbers_with_context(fmt_int))
+
 
 if __name__ == "__main__":
     unittest.main()

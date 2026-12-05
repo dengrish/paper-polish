@@ -22,7 +22,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
+import os
 import re
 import subprocess
 import sys
@@ -33,6 +35,7 @@ CODE_FENCE_RE = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+MD_IMAGE_RE = re.compile(r"!\[[^\[\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_LINK_RE = re.compile(r"\[[^\[\]\n]+\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_LINK_TEXT_RE = re.compile(r"\[([^\[\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_REF_LINK_RE = re.compile(r"\[[\d \t,\-–]*[^\d\s,\-–\[\]\n][^\[\]\n]*\]\[\s*(\d+)\s*\]")
@@ -186,6 +189,8 @@ def load_text(spec: str) -> str:
         if ":" not in rest:
             raise ValueError(f"Invalid git spec {spec!r}; expected git:<rev>:<path>")
         rev, path = rest.split(":", 1)
+        if not rev or rev.startswith("-"):
+            raise ValueError(f"Invalid git revision {rev!r} in {spec!r}")
         try:
             return subprocess.check_output(["git", "show", f"{rev}:{path}"], text=True, stderr=subprocess.DEVNULL)
         except subprocess.CalledProcessError:
@@ -327,13 +332,15 @@ def iter_paragraphs(
             flush()
             continue
         if s == "$$":
-            if not buf:
-                start_line = idx
-            buf.append(s)
+            if not (body_only and skip_level is not None):
+                if not buf:
+                    start_line = idx
+                buf.append(s)
             in_display_math = not in_display_math
             continue
         if in_display_math:
-            buf.append(s)
+            if not (body_only and skip_level is not None):
+                buf.append(s)
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
@@ -428,11 +435,11 @@ def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
         else:
             return None
     if "," in grp or "–" in grp or "-" in grp:
-        if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+        if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\*{0,2}\s*[:=,]?\s*$", before, re.IGNORECASE):
             return None
         if len(endpoints) == 2 and endpoints[0] < endpoints[1]:
             m_prev = re.search(
-                r"(?<![A-Za-z0-9_])\*{0,2}(-?\d+(?:\.\d+)?)(%?)\*{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
+                r"(?<![A-Za-z0-9_])[\*`]{0,2}(-?\d+(?:\.\d+)?)(%?)[\*`]{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
                 before,
             )
             if m_prev and endpoints[0] <= float(m_prev.group(1)) <= endpoints[1]:
@@ -441,7 +448,7 @@ def _parse_valid_cite_group(grp: str, before: str) -> list[int] | None:
                     m_prev.group(2) == "%"
                     or "." in m_prev.group(1)
                     or m_prev.group(1).startswith("-")
-                    or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                    or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\*{0,2}\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
                 ):
                     return None
     return expanded
@@ -515,8 +522,8 @@ def is_structural_paren(inner: str) -> bool:
 
 
 _INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[−\-–+]?\d+\}?")
-_HTML_TEN_SUP_RE = re.compile(r"(?<![A-Za-z0-9_])10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
-_HTML_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])<sup>\s*[−\-–+]?\d+\s*</sup>", re.IGNORECASE)
+_HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
+_HTML_SYMBOL_SUP_RE = re.compile(r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*[−\-–+]?\d+\s*</sup>", re.IGNORECASE)
 _HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
 _INLINE_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?:"
@@ -525,7 +532,9 @@ _INLINE_NUM_RE = re.compile(
     r"(?:(?:\s*(?:[×xX]|\\times)\s*10(?:\^\{?[−\-–+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+))|[eE][−\-–+]?\d+)?"
     r")(?!(?:\d|\.\d|(?i:st|nd|rd|th)\b|,\d{3}(?:,\d{3})*(?i:st|nd|rd|th)\b))"
 )
-_INLINE_XREF_RE = re.compile(_STRUCTURAL_XREF_PART, re.IGNORECASE)
+_INLINE_AUX_XREF_RE = re.compile(
+    r"\b(?:(?:Supplementary|Supp\.?)\s+Data|Sections?|Sec\.|Refs?\.|Eqs?\.)\s+S?\d+(?:\.\d+)?(?:\s*[–\-]\s*S?\d+(?:\.\d+)?)?(?![0-9A-Za-z%×]|\.\d)"
+)
 _DISPLAY_HEADING_RE = re.compile(
     r"^(?:Extended\s+Data\s+|Supplementary\s+|Supp\.?\s*)?(?:Table|Fig\.?|Figure)\s+S?\d+\b",
     re.IGNORECASE,
@@ -536,10 +545,12 @@ def _count_inline_numbers(s: str) -> int:
     """Count inline numeric tokens in a sentence (excluding inline code, structural xrefs, symbol superscripts/subscripts, and HTML tags)."""
     plain = INLINE_CODE_RE.sub(" ", s)
     plain = _HTML_TEN_SUP_RE.sub(r"10^\1", plain)
-    plain = _HTML_SYMBOL_SUP_RE.sub("", plain)
+    plain = _HTML_SYMBOL_SUP_RE.sub(r"\1", plain)
     plain = _HTML_SUB_SPAN_RE.sub("", plain)
     plain = HTML_INLINE_TAG_RE.sub("", plain)
-    plain = _INLINE_XREF_RE.sub(" ", plain)
+    plain = XREF_PLURAL_RE.sub(" ", plain)
+    plain = XREF_SINGULAR_RE.sub(" ", plain)
+    plain = _INLINE_AUX_XREF_RE.sub(" ", plain)
     plain = _INLINE_SYMBOL_SUP_RE.sub("", plain)
     return len(_INLINE_NUM_RE.findall(plain))
 
@@ -669,7 +680,10 @@ def parse_citations(text: str) -> list[int]:
     full_no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
     defined_ref_links = set(MD_REF_DEF_RE.findall(full_no_code))
     body_text = strip_references_section(text)
-    clean = INLINE_CODE_RE.sub(" ", strip_non_prose(body_text))
+    clean = INLINE_CODE_RE.sub(
+        lambda m: m.group(0).replace("[", " ").replace("]", " "),
+        strip_non_prose(body_text),
+    )
     if defined_ref_links:
         clean = MD_REF_DEF_RE.sub(" ", clean)
         clean = MD_REF_LINK_RE.sub(
@@ -842,7 +856,6 @@ def extract_ordered_xrefs(text: str) -> dict[str, list[int]]:
 
 
 _RESULTS_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?results\b", re.IGNORECASE)
-_INTRO_OVERVIEW_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:abstract|summary|introduction|background)\b", re.IGNORECASE)
 
 
 def find_out_of_order_xrefs(text: str) -> dict[str, list[dict]]:
@@ -854,7 +867,8 @@ def find_out_of_order_xrefs(text: str) -> dict[str, list[dict]]:
         if ooo:
             out[pref] = ooo
 
-    # If Abstract/Introduction gives an overview range (`Figs. 1–3`), also check Results-onward ordering
+    # If Abstract/Introduction gives an overview range (`Figs. 1–3`, `Tables 1, S1, and S2`),
+    # mask only those plural overview spans (keeping standalone Intro citations like `Fig. 1`)
     # so overview ranges don't mask real Results reorderings (`Fig. 1 -> Fig. 3 -> Fig. 2`).
     headings = _heading_map(text)
     res_line = next((ln for ln, title in headings if _RESULTS_HEADING_RE.match(title)), None)
@@ -862,16 +876,31 @@ def find_out_of_order_xrefs(text: str) -> dict[str, list[dict]]:
         pre_res = "\n\n".join(p for ln, p in paras if ln < res_line)
         post_res = "\n\n".join(p for ln, p in paras if ln >= res_line)
         pre_clean = INLINE_CODE_RE.sub(" ", MD_LINK_TEXT_RE.sub(r"\1", pre_res))
+        pre_chars = list(pre_clean)
         overview_prefixes: set[str] = set()
         for m in XREF_PLURAL_RE.finditer(pre_clean):
             items = _expand_xref_spec_ordered(canonical_xref_prefix(m.group(1)), m.group(2))
             if len(items) >= 3:
-                overview_prefixes.add(items[0][0])
+                overview_prefixes.update(p for p, _ in items)
+                for k in range(m.start(), m.end()):
+                    if pre_chars[k] != "\n":
+                        pre_chars[k] = " "
         if overview_prefixes:
-            post_ordered = _extract_ordered_xrefs_from_text(post_res)
+            combined_ordered = _extract_ordered_xrefs_from_text("".join(pre_chars) + "\n\n" + post_res)
             for pref in sorted(overview_prefixes):
-                if pref not in out and pref in post_ordered:
-                    post_ooo = first_appearance_out_of_order(post_ordered[pref])
+                if pref not in out and pref in combined_ordered:
+                    seq = combined_ordered[pref]
+                    first_order = list(dict.fromkeys(seq))
+                    if 1 in first_order:
+                        post_ooo = first_appearance_out_of_order(seq)
+                    else:
+                        post_ooo = []
+                        max_so_far = 0
+                        for idx, n in enumerate(first_order):
+                            if n < max_so_far:
+                                post_ooo.append({"position": idx + 1, "cited": n, "expected": max_so_far + 1})
+                            else:
+                                max_so_far = n
                     if post_ooo:
                         out[pref] = post_ooo
     return out
@@ -896,39 +925,87 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
     return bases
 
 
-SUPP_FIG_HEADING_RE = re.compile(
-    r"(?m)^(?:#{1,4}\s+(?:\*{1,2})?(?:\d+(?:\.\d+)*\.?\s+)?|\*{1,2})(?:(?:Supplementary|Supp\.?)\s+(?:Fig\.?|Figure)\s+S?\d+[A-Za-z]?|(?:Fig\.?|Figure)\s*S\d+[A-Za-z]?)\b",
-    re.IGNORECASE,
-)
+def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
+    """Extract canonical xref bases anchored at the start of a heading or caption lead-in."""
+    out: set[str] = set()
+    pos = 0
+    while pos < len(lead):
+        sub = lead[pos:]
+        m = XREF_PLURAL_RE.match(sub) or XREF_SINGULAR_RE.match(sub)
+        if not m:
+            break
+        after = sub[m.end():]
+        if require_delim and not re.match(
+            r"^(?:\*{1,2})?(?:\s*(?:[.:|—–\-]|(?:,\s*and|\band|,|;)\s+(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)|$)",
+            after,
+        ):
+            break
+        _add_xref_spec(out, canonical_xref_prefix(m.group(1)), m.group(2))
+        pos += m.end()
+        m_sep = re.match(r"^(?:\*{1,2})?\s*(?:,\s*and|\band|,|;)\s+", lead[pos:])
+        if not m_sep:
+            break
+        pos += m_sep.end()
+    return out
 
 
-def find_missing_supp_targets(bases: set[str], supp_text: str) -> list[str]:
-    if not supp_text:
+def _extract_defined_supp_targets(supp_text: str) -> set[str]:
+    """
+    Extract Supplement targets actually defined by section headings (`#`–`####`) or bold/italic
+    caption lead-ins (`**Supplementary Table 1.**`, `**Figure S1.**`), ignoring prose overviews,
+    TOCs, code fences, tables, and embedded References. Falls back to plain-text caption lead-ins
+    (`Supplementary Table 1: ...`) ONLY when the Supplement has no Markdown headings at all.
+    """
+    clean = strip_references_section(strip_yaml_frontmatter(supp_text))
+    defined: set[str] = set()
+    plain_defined: set[str] = set()
+    has_md_heading = False
+    fence_char: str | None = None
+    for ln in clean.splitlines():
+        s = ln.strip()
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence or fence_char is not None or not s:
+            continue
+        mh = re.match(r"^#{1,4}\s+(.+?)\s*$", s)
+        if mh:
+            has_md_heading = True
+            lead = re.sub(r"^[/*_\s]+", "", mh.group(1))
+            lead = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", lead)
+            lead = re.sub(r"^[*_\s]+", "", lead)
+            defined.update(_extract_leading_xrefs(lead, require_delim=False))
+            continue
+        mb = re.match(r"^\*{1,2}\s*(.+)$", s)
+        if mb:
+            defined.update(_extract_leading_xrefs(mb.group(1), require_delim=True))
+            continue
+        if not has_md_heading and not s.startswith("|") and not LIST_ITEM_RE.match(ln):
+            plain_defined.update(_extract_leading_xrefs(s, require_delim=True))
+    return defined if (defined or has_md_heading) else plain_defined
+
+
+def find_missing_supp_targets(bases: set[str], supp_text: str | None) -> list[str]:
+    if supp_text is None:
         return []
+    defined = _extract_defined_supp_targets(supp_text)
+    supp_has_figs = any(lbl.startswith("Supplementary Fig.") for lbl in defined)
     missing = []
-    supp_norm = re.sub(r"\s+", " ", supp_text)
-    supp_bases = extract_xref_bases(supp_text, strip_inline_code=False)
-    supp_has_figs = bool(SUPP_FIG_HEADING_RE.search(supp_text))
     for lbl in sorted(bases):
         is_supp_target = (
             lbl.startswith("Supplementary Table")
             or lbl.startswith("Supplementary Note")
             or (supp_has_figs and lbl.startswith("Supplementary Fig."))
         )
-        if is_supp_target:
-            if lbl in supp_bases:
-                continue
-            word_pat = re.compile(rf"\b{re.escape(lbl)}\b", re.IGNORECASE)
-            if not word_pat.search(supp_norm):
-                missing.append(lbl)
+        if is_supp_target and lbl not in defined:
+            missing.append(lbl)
     return missing
 
 
 def check_xrefs(
     old_text: str,
     new_text: str,
-    supp_text: str,
+    supp_text: str | None,
     old_supp_text: str | None = None,
+    old_supp_is_new: bool = False,
 ) -> dict:
     old_bases = extract_xref_bases(old_text)
     new_bases = extract_xref_bases(new_text)
@@ -937,8 +1014,11 @@ def check_xrefs(
 
     # Catch both prose drops masked by embedded Figure Legends and full-file target drops
     dropped_bases = sorted((old_narr_bases - new_narr_bases) | (old_bases - new_bases))
-    old_supp_ref = old_supp_text if old_supp_text is not None else supp_text
-    old_missing = find_missing_supp_targets(old_bases, old_supp_ref)
+    if old_supp_is_new:
+        old_missing: list[str] = []
+    else:
+        old_supp_ref = old_supp_text if old_supp_text is not None else supp_text
+        old_missing = find_missing_supp_targets(old_bases, old_supp_ref)
     new_missing = find_missing_supp_targets(new_bases, supp_text)
     old_ooo_xrefs = find_out_of_order_xrefs(old_text)
     new_ooo_xrefs = find_out_of_order_xrefs(new_text)
@@ -955,8 +1035,11 @@ def check_xrefs(
 
 
 def _clean_for_acronyms(text: str) -> str:
-    """Strip YAML/comments/code fences/## References and mask inline code preserving offsets and line numbers."""
-    t = strip_non_prose(strip_references_section(text))
+    """Strip YAML/comments/code fences/## References and mask images & inline code preserving offsets and line numbers."""
+    t = strip_yaml_frontmatter(strip_references_section(text))
+    t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
+    t = MD_IMAGE_RE.sub(lambda m: " " * len(m.group(0)), t)
+    t = MD_LINK_TEXT_RE.sub(r"\1", t)
     return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), t)
 
 
@@ -1065,11 +1148,15 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
     masked_lines = []
     in_fenced_div = False
     in_inline_non_body = False
+    in_para = False
+    in_blockquote = False
     for ln in clean.splitlines(keepends=True):
         s = ln.strip()
         if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
             in_fenced_div = True
             in_inline_non_body = False
+            in_para = False
+            in_blockquote = False
             masked_lines.append(" " * len(ln))
             continue
         if in_fenced_div:
@@ -1077,18 +1164,34 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
                 in_fenced_div = False
             masked_lines.append(" " * len(ln))
             continue
-        if not s or ln.lstrip().startswith("#") or ln.lstrip().startswith("|"):
+        if not s or ln.lstrip().startswith("#") or ln.lstrip().startswith("|") or _HR_RE.match(s) or MD_REF_DEF_RE.match(ln):
             in_inline_non_body = False
-            masked_lines.append(" " * len(ln) if (ln.lstrip().startswith("#") or ln.lstrip().startswith("|")) else ln)
+            in_para = False
+            in_blockquote = False
+            masked_lines.append(ln if not s else " " * len(ln))
             continue
+        if s.startswith(">"):
+            if not in_blockquote:
+                in_inline_non_body = False
+                in_para = False
+                in_blockquote = True
+        elif in_blockquote:
+            in_inline_non_body = False
+            in_para = False
+            in_blockquote = False
+        if LIST_ITEM_RE.match(ln):
+            in_inline_non_body = False
+            in_para = False
         s_unquoted = re.sub(r"^>\s?", "", s)
-        if INLINE_NON_BODY_PARA_RE.match(s_unquoted):
+        if not in_para and INLINE_NON_BODY_PARA_RE.match(s_unquoted):
             in_inline_non_body = True
+            in_para = True
             masked_lines.append(" " * len(ln))
             continue
         if in_inline_non_body:
             masked_lines.append(" " * len(ln))
             continue
+        in_para = True
         masked_lines.append(INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), ln))
     masked = "".join(masked_lines)
 
@@ -1111,13 +1214,15 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
             if m.start() + 5 < def_pos:
                 # Ignore self-referencing expansion phrases immediately preceding `(ACR)`, e.g.
                 # `the WASP2 allele-specific pipeline (WASP2)` (<=45 chars), or explicit list definitions
-                # `Subscripts hf, CR1, ... denote cluster-robust (CR1)` (<=95 chars)
+                # `Subscripts hf, CR1, ... denote cluster-robust (CR1)` (<=95 chars, same sentence only)
                 between = clean[m.end():def_pos]
                 span_len = def_pos - m.start()
                 if not re.search(r"[.!?;:]|\n[ \t]*\n", between):
                     if span_len <= 45:
                         continue
-                    sent_prefix = clean[max(0, m.start() - 30):def_pos]
+                    pre_win = clean[max(0, m.start() - 30):m.start()]
+                    sent_start_part = re.split(r"[.!?;:]|\n[ \t]*\n", pre_win)[-1]
+                    sent_prefix = sent_start_part + clean[m.start():def_pos]
                     if span_len <= 95 and list_def_cue_re.search(sent_prefix):
                         continue
                 first_line = clean[:m.start()].count("\n") + 1
@@ -1154,14 +1259,14 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
 
 
 def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
-    """Strip CommonMark inline code spans (supporting escaped `\\`` and multi-backtick spans); returns (stripped, has_unclosed)."""
+    """Strip CommonMark inline code spans (supporting escaped `\\`` / `\\\\` and multi-backtick spans); returns (stripped, has_unclosed)."""
     out: list[str] = []
     i = 0
     n = len(para)
     unclosed = False
     while i < n:
-        if para[i] == "\\" and i + 1 < n and para[i + 1] == "`":
-            out.append("c")
+        if para[i] == "\\" and i + 1 < n and para[i + 1] in ("\\", "`"):
+            out.append(para[i:i + 2] if para[i + 1] == "\\" else "c")
             i += 2
             continue
         if para[i] == "`":
@@ -1198,8 +1303,9 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
 _NON_MARKUP_STAR_RE = re.compile(
     r"(?:"
     r"(?:(?<=[¹²³⁴⁵⁶⁷⁸⁹%✓✗✔✘†‡\x00])(\*{1,3})|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})|(?<![\w*])[A-Za-z](\*))(?=[\s,.;:)\]/=\-]|$)"
-    r"|(?<=[A-Z0-9])(\*)(?=\d+(?!\*))"
-    r"|(?<![\w*])[A-Za-z](\*)(?=[A-Za-z][A-Za-z0-9]*(?!\*))"
+    r"|(?<=[A-Z0-9])(\*)(?=\d+(?![0-9*]))"
+    r"|(?<![\w*])[A-Za-z](\*)(?=[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9*]))"
+    r"|(?:^|(?<=[\(\s,;]))(\*{1,3})(?=[\)\s,;:]|$)"
     r")"
 )
 
@@ -1207,15 +1313,15 @@ _NON_MARKUP_STAR_RE = re.compile(
 def _strip_non_markup_stars(text_s: str) -> str:
     """
     Parity-aware exemption for scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
-    `0.001***`, `x*`, `x*/y*`, `x*=0.5`, `HLA-B*27`, `CYP2D6*4`, `O(n*log n)`, `N*k`):
-    strips a candidate star run ONLY when preceding bold/italic counts are even, so closing
-    markup like `*Figure 1*`, `*P < 0.05*`, `**20%**`, `*R²*`, `**P < 0.01**`, and
-    `*J. R. Stat. Soc. B*` stays balanced.
+    `0.001***`, `| *** |`, `0.0001 ***`, `x*`, `x*/y*`, `x*=0.5`, `HLA-B*27`, `CYP2D6*4`,
+    `O(n*log n)`, `N*k`): strips a candidate star run ONLY when preceding bold/italic counts
+    are even, so closing markup like `*Figure 1*`, `*P < 0.05*`, `**20%**`, `*R²*`,
+    `**P < 0.01**`, `*J. R. Stat. Soc. B*`, `n*log*`, and `A*27*` stays balanced.
     """
     out_parts: list[str] = []
     last = 0
     for m in _NON_MARKUP_STAR_RE.finditer(text_s):
-        grp_idx = next(i for i in range(1, 6) if m.group(i) is not None)
+        grp_idx = next(i for i in range(1, 7) if m.group(i) is not None)
         star_start, star_end = m.start(grp_idx), m.end(grp_idx)
         k = star_end - star_start
         bold_add, italic_add = k // 2, k % 2
@@ -1223,7 +1329,11 @@ def _strip_non_markup_stars(text_s: str) -> str:
         prior_runs = [len(r.group(0)) for r in re.finditer(r"\*+", prefix_so_far)]
         prior_bold = sum(r // 2 for r in prior_runs)
         prior_italic = sum(r % 2 for r in prior_runs)
-        if (bold_add == 0 or prior_bold % 2 == 0) and (italic_add == 0 or prior_italic % 2 == 0):
+        if grp_idx == 6:
+            ok = prior_bold % 2 == 0 and prior_italic % 2 == 0
+        else:
+            ok = (bold_add == 0 or prior_bold % 2 == 0) and (italic_add == 0 or prior_italic % 2 == 0)
+        if ok:
             out_parts.append(text_s[last:star_start])
             last = star_end
     out_parts.append(text_s[last:])
@@ -1241,12 +1351,12 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     if "$$" in no_math:
         found.append("unbalanced_display_math")
     no_math = re.sub(
-        r"(?:^|(?<=[\s(\[—–/≈~\"'\*]))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
+        r"(?:^|(?<=[\s(\[—–/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥]))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
         "curr",
         no_math,
     )
     no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", "math", no_math)
-    _ep = r"[-+−]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?|∞|inf)"
+    _ep = r"(?:[-+−–]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?|[-+−–]?(?:∞|inf))"
     no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
     no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
     if no_intervals.count("(") != no_intervals.count(")"):
@@ -1254,9 +1364,8 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     if no_intervals.count("[") != no_intervals.count("]"):
         found.append(f"unbalanced_brackets ({no_intervals.count('[')} vs {no_intervals.count(']')})")
     no_bullet = re.sub(r"^\s*\*\s+", "", no_math)
-    no_esc = no_bullet.replace(r"\*", "")
-    no_sig = re.sub(r"(?:^|(?<=[\(\s,;]))\*{1,3}(?=[\)\s,;:])", "", no_esc)
-    no_sig = re.sub(r"(?<=/)\*(?=\.[A-Za-z0-9]+|/|\s|$)|(?<=\s)\*(?=/)", "", no_sig)
+    no_esc = no_bullet.replace("\\\\", "bs").replace(r"\*", "")
+    no_sig = re.sub(r"(?<=/)\*(?=\.[A-Za-z0-9]+|/|\s|$)|(?<=\s)\*(?=/)", "", no_esc)
     no_sig = _strip_non_markup_stars(no_sig)
     runs = [len(m.group(0)) for m in re.finditer(r"\*+", no_sig)]
     bold_cnt = sum(k // 2 for k in runs)
@@ -1268,12 +1377,85 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     return found
 
 
+_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\|")
+_ENDS_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
+_GFM_SEP_RE = re.compile(r"^\|(?:\s*:?-{1,}:?\s*\|)*\s*:?-{1,}:?\s*\|?\s*$")
+
+
+def _count_unescaped_pipes(s: str) -> int:
+    return len(_UNESCAPED_PIPE_RE.findall(s))
+
+
+def _split_unescaped_pipes(s: str) -> list[str]:
+    """Split a Markdown table row into cell strings on unescaped `|` delimiters (preserving truncated trailing cells)."""
+    positions = [m.end() - 1 for m in _UNESCAPED_PIPE_RE.finditer(s)]
+    if not positions:
+        return []
+    cells = [s[positions[i] + 1:positions[i + 1]] for i in range(len(positions) - 1)]
+    if not _ENDS_UNESCAPED_PIPE_RE.search(s):
+        tail = s[positions[-1] + 1:]
+        if tail.strip():
+            cells.append(tail)
+    return cells
+
+
+def _iter_gfm_tables(text: str) -> list[tuple[tuple[int, str], tuple[int, str], list[tuple[int, str]]]]:
+    """Return confirmed GFM pipe tables outside code fences & $$ math as (header, sep, body_rows)."""
+    tables: list[tuple[tuple[int, str], tuple[int, str], list[tuple[int, str]]]] = []
+    clean = strip_yaml_frontmatter(text)
+    fence_char: str | None = None
+    in_display_math = False
+    pending_header: tuple[int, str] | None = None
+    cur_header: tuple[int, str] | None = None
+    cur_sep: tuple[int, str] | None = None
+    cur_body: list[tuple[int, str]] = []
+
+    def flush_tbl() -> None:
+        nonlocal cur_header, cur_sep, cur_body
+        if cur_header is not None and cur_sep is not None:
+            tables.append((cur_header, cur_sep, cur_body))
+        cur_header, cur_sep, cur_body = None, None, []
+
+    for idx, ln in enumerate(clean.splitlines(), 1):
+        s = ln.strip()
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence or fence_char is not None:
+            flush_tbl()
+            pending_header = None
+            continue
+        if s == "$$":
+            in_display_math = not in_display_math
+            flush_tbl()
+            pending_header = None
+            continue
+        if in_display_math:
+            continue
+        if cur_header is None:
+            if pending_header is not None and _GFM_SEP_RE.match(s):
+                cur_header = pending_header
+                cur_sep = (idx, s)
+                cur_body = []
+                pending_header = None
+            elif s.startswith("|") and not _GFM_SEP_RE.match(s):
+                pending_header = (idx, s)
+            else:
+                pending_header = None
+        else:
+            if s.startswith("|"):
+                cur_body.append((idx, s))
+            else:
+                flush_tbl()
+                pending_header = None
+    flush_tbl()
+    return tables
+
+
 def _find_unbalanced_markup_with_fp(
     text: str,
     file_label: str | None = None,
     check_table_cells: bool = False,
 ) -> list[tuple[dict, tuple[str, str]]]:
-    """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph (and optionally table cells)."""
+    """Check balanced backticks, parens, brackets, bold `**`, and italic `*` per paragraph (and optionally confirmed GFM table cells)."""
     unbalanced: list[tuple[dict, tuple[str, str]]] = []
     for line_no, para in iter_paragraphs(text, body_only=False):
         fp_prefix = para[:60]
@@ -1284,29 +1466,17 @@ def _find_unbalanced_markup_with_fp(
             unbalanced.append((item, (issue, fp_prefix)))
 
     if check_table_cells:
-        clean = strip_yaml_frontmatter(text)
-        fence_char: str | None = None
-        in_display_math = False
-        for idx, ln in enumerate(clean.splitlines(), 1):
-            s = ln.strip()
-            is_fence, fence_char = _fence_toggle(s, fence_char)
-            if is_fence or fence_char is not None:
-                continue
-            if s == "$$":
-                in_display_math = not in_display_math
-                continue
-            if in_display_math or not s.startswith("|") or _GFM_SEP_RE.match(s):
-                continue
-            cells = _split_unescaped_pipes(s)
-            for cell in cells:
-                c_s = cell.strip()
-                if not c_s:
-                    continue
-                for issue in _check_markup_issues_in_span(c_s):
-                    item = {"line": idx, "issue": f"table_cell:{issue}"}
-                    if file_label is not None:
-                        item["file"] = file_label
-                    unbalanced.append((item, (f"table_cell:{issue}", c_s[:60])))
+        for (hdr_idx, hdr_s), _sep, body_rows in _iter_gfm_tables(text):
+            for idx, row_s in [(hdr_idx, hdr_s), *body_rows]:
+                for cell in _split_unescaped_pipes(row_s):
+                    c_s = cell.strip()
+                    if not c_s:
+                        continue
+                    for issue in _check_markup_issues_in_span(c_s):
+                        item = {"line": idx, "issue": f"table_cell:{issue}"}
+                        if file_label is not None:
+                            item["file"] = file_label
+                        unbalanced.append((item, (f"table_cell:{issue}", c_s[:60])))
     return unbalanced
 
 
@@ -1315,36 +1485,12 @@ def find_unbalanced_markup(text: str) -> list[dict]:
     return [item for item, _ in _find_unbalanced_markup_with_fp(text)]
 
 
-_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\|")
-_ENDS_UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
-_GFM_SEP_RE = re.compile(r"^\|(?:\s*:?-{1,}:?\s*\|)+\s*$")
-
-
-def _count_unescaped_pipes(s: str) -> int:
-    return len(_UNESCAPED_PIPE_RE.findall(s))
-
-
-def _split_unescaped_pipes(s: str) -> list[str]:
-    """Split a Markdown table row into cell strings on unescaped `|` delimiters."""
-    # Mask inline code spans so pipes inside `code` don't split cells
-    positions = [m.end() - 1 for m in _UNESCAPED_PIPE_RE.finditer(s)]
-    if len(positions) < 2:
-        return []
-    return [s[positions[i] + 1:positions[i + 1]] for i in range(len(positions) - 1)]
-
-
 def _find_malformed_md_tables_with_fp(
     text: str,
     file_label: str | None = None,
 ) -> list[tuple[dict, tuple[str, str]]]:
     """Check GFM Markdown pipe tables (confirmed by separator row, outside code fences & $$ math) for column/truncation errors."""
     issues: list[tuple[dict, tuple[str, str]]] = []
-    clean = strip_yaml_frontmatter(text)
-    fence_char: str | None = None
-    in_display_math = False
-    in_tbl = False
-    exp_cols: int | None = None
-    pending_header: tuple[int, int] | None = None
 
     def add_tbl_issue(line_no: int, msg: str, row_s: str) -> None:
         item: dict = {"line": line_no, "issue": msg}
@@ -1352,40 +1498,48 @@ def _find_malformed_md_tables_with_fp(
             item["file"] = file_label
         issues.append((item, (msg, row_s[:60])))
 
-    for idx, ln in enumerate(clean.splitlines(), 1):
-        s = ln.strip()
-        is_fence, fence_char = _fence_toggle(s, fence_char)
-        if is_fence or fence_char is not None:
-            in_tbl, exp_cols, pending_header = False, None, None
-            continue
-        if s == "$$":
-            in_display_math = not in_display_math
-            in_tbl, exp_cols, pending_header = False, None, None
-            continue
-        if in_display_math:
-            continue
-        if not in_tbl:
-            if pending_header is not None and _GFM_SEP_RE.match(s):
-                sep_cols = _count_unescaped_pipes(s) - 1
-                in_tbl, exp_cols = True, pending_header[1]
-                if sep_cols != exp_cols:
-                    add_tbl_issue(idx, f"malformed_md_table ({sep_cols} cols vs {exp_cols})", s)
-                pending_header = None
-            elif s.startswith("|") and _ENDS_UNESCAPED_PIPE_RE.search(s) and _count_unescaped_pipes(s) >= 2:
-                pending_header = (idx, _count_unescaped_pipes(s) - 1)
-            else:
-                pending_header = None
+    for (hdr_idx, hdr_s), (sep_idx, sep_s), body_rows in _iter_gfm_tables(text):
+        hdr_trailing = bool(_ENDS_UNESCAPED_PIPE_RE.search(hdr_s))
+        sep_trailing = bool(_ENDS_UNESCAPED_PIPE_RE.search(sep_s))
+        hdr_cols = _count_unescaped_pipes(hdr_s) - (1 if hdr_trailing else 0)
+        sep_cols = _count_unescaped_pipes(sep_s) - (1 if sep_trailing else 0)
+        if not hdr_trailing:
+            add_tbl_issue(hdr_idx, "malformed_md_table (missing trailing |)", hdr_s)
+        if not sep_trailing:
+            add_tbl_issue(sep_idx, "malformed_md_table (missing trailing |)", sep_s)
+        if hdr_trailing and sep_trailing:
+            exp_cols = hdr_cols
+            if sep_cols != exp_cols:
+                add_tbl_issue(sep_idx, f"malformed_md_table ({sep_cols} cols vs {exp_cols})", sep_s)
+        elif not hdr_trailing and sep_trailing:
+            exp_cols = sep_cols
+        elif hdr_trailing and not sep_trailing:
+            exp_cols = hdr_cols
         else:
-            if s.startswith("|"):
-                if not _ENDS_UNESCAPED_PIPE_RE.search(s):
-                    add_tbl_issue(idx, "malformed_md_table (missing trailing |)", s)
-                else:
-                    cols = _count_unescaped_pipes(s) - 1
-                    if cols != exp_cols:
-                        add_tbl_issue(idx, f"malformed_md_table ({cols} cols vs {exp_cols})", s)
+            exp_cols = max(hdr_cols, sep_cols)
+        for idx, row_s in body_rows:
+            if not _ENDS_UNESCAPED_PIPE_RE.search(row_s):
+                add_tbl_issue(idx, "malformed_md_table (missing trailing |)", row_s)
             else:
-                in_tbl, exp_cols, pending_header = False, None, None
+                cols = _count_unescaped_pipes(row_s) - 1
+                if cols != exp_cols:
+                    add_tbl_issue(idx, f"malformed_md_table ({cols} cols vs {exp_cols})", row_s)
     return issues
+
+
+def _diff_new_by_fp(
+    old_pairs: list[tuple[dict, tuple[str, str]]],
+    new_pairs: list[tuple[dict, tuple[str, str]]],
+) -> list[dict]:
+    """Return items in `new_pairs` whose fingerprint multiplicity exceeds `old_pairs`."""
+    rem = Counter(fp for _, fp in old_pairs)
+    newly: list[dict] = []
+    for item, fp in new_pairs:
+        if rem[fp] > 0:
+            rem[fp] -= 1
+        else:
+            newly.append(item)
+    return newly
 
 
 def check_supp_integrity(
@@ -1415,13 +1569,13 @@ def check_supp_integrity(
         old_files: list[tuple[str | None, str]] = (
             [(None, old_supp)] if isinstance(old_supp, str) else [(name, txt) for name, txt in old_supp]
         )
-        old_unbal_fps: set[tuple[str, str]] = set()
-        old_tbl_fps: set[tuple[str, str]] = set()
+        old_unbal_pairs: list[tuple[dict, tuple[str, str]]] = []
+        old_tbl_pairs: list[tuple[dict, tuple[str, str]]] = []
         for _, txt in old_files:
-            old_unbal_fps.update(fp for _, fp in _find_unbalanced_markup_with_fp(txt, check_table_cells=True))
-            old_tbl_fps.update(fp for _, fp in _find_malformed_md_tables_with_fp(txt))
-        newly_unbal = [item for item, fp in new_unbal_pairs if fp not in old_unbal_fps]
-        newly_tbl = [item for item, fp in new_tbl_pairs if fp not in old_tbl_fps]
+            old_unbal_pairs.extend(_find_unbalanced_markup_with_fp(txt, check_table_cells=True))
+            old_tbl_pairs.extend(_find_malformed_md_tables_with_fp(txt))
+        newly_unbal = _diff_new_by_fp(old_unbal_pairs, new_unbal_pairs)
+        newly_tbl = _diff_new_by_fp(old_tbl_pairs, new_tbl_pairs)
     else:
         newly_unbal = []
         newly_tbl = []
@@ -1445,8 +1599,13 @@ def count_prose_spelling(word: str, prose: str) -> int:
                 continue
             if re.search(r"\b[A-Z][A-Za-z0-9]*-$", before):
                 continue
-            # Surname citations like `Gray et al.`, `Gray (2024)`, `Gray[1]`
-            if re.match(r"(?:['’]s)?[ \t]*(?:et\s+al\.|\(\d{4}[a-z]?\)|\[\d)", after):
+            # Surname citations like `Gray et al.`, `Gray (2024)`, and `Gray[1]` / `(Gray, 2024)`
+            if re.match(r"(?:['’]s)?[ \t]*(?:et\s+al\.|\(\d{4}[a-z]?\))", after):
+                continue
+            if word.lower() in {"gray", "grey"} and (
+                re.match(r"(?:['’]s)?[ \t]*\[\d", after)
+                or (before.rstrip().endswith("(") and re.match(r",\s*\d{4}[a-z]?\)", after))
+            ):
                 continue
             # Mid-sentence proper institution like `the Center for Genomics` (not sentence-initial `Modeling of ...`)
             if before.strip() and not re.search(r"[.!?]\s*$", before) and re.match(r"[ \t]+(?:of|for)\b", after):
@@ -1463,17 +1622,30 @@ def count_em_dashes_prose(text: str, body_only: bool = False) -> tuple[int, list
     skip_level: int | None = None
     in_fenced_div = False
     in_inline_non_body = False
+    in_para = False
+    in_blockquote = False
     for i, ln in enumerate(clean.splitlines(), 1):
         s_strip = ln.strip()
         s = ln.lstrip()
         is_fence, fence_char = _fence_toggle(s_strip, fence_char)
         if is_fence:
+            in_inline_non_body = False
+            in_para = False
+            in_blockquote = False
             continue
-        if fence_char is not None or s.startswith("|"):
+        if fence_char is not None:
+            continue
+        if s.startswith("|"):
+            in_inline_non_body = False
+            in_para = False
+            in_blockquote = False
             continue
         if body_only:
             if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s_strip):
                 in_fenced_div = True
+                in_inline_non_body = False
+                in_para = False
+                in_blockquote = False
                 continue
             if in_fenced_div:
                 if FENCED_DIV_CLOSE_RE.match(s_strip):
@@ -1482,6 +1654,8 @@ def count_em_dashes_prose(text: str, body_only: bool = False) -> tuple[int, list
             mh = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
             if mh:
                 in_inline_non_body = False
+                in_para = False
+                in_blockquote = False
                 lvl = len(mh.group(1))
                 sec = _clean_heading_text(mh.group(2))
                 if skip_level is not None and lvl > skip_level:
@@ -1492,16 +1666,38 @@ def count_em_dashes_prose(text: str, body_only: bool = False) -> tuple[int, list
                 if skip_level is not None and lvl <= skip_level:
                     skip_level = None
                 continue
+            if s_strip.startswith("#"):
+                in_inline_non_body = False
+                in_para = False
+                in_blockquote = False
+                continue
             if skip_level is not None:
                 continue
-            if not s_strip:
+            if not s_strip or _HR_RE.match(s_strip) or MD_REF_DEF_RE.match(ln) or s_strip.startswith("!["):
                 in_inline_non_body = False
+                in_para = False
+                in_blockquote = False
                 continue
-            if INLINE_NON_BODY_PARA_RE.match(re.sub(r"^>\s?", "", s_strip)):
+            if s_strip.startswith(">"):
+                if not in_blockquote:
+                    in_inline_non_body = False
+                    in_para = False
+                    in_blockquote = True
+            elif in_blockquote:
+                in_inline_non_body = False
+                in_para = False
+                in_blockquote = False
+            if LIST_ITEM_RE.match(ln):
+                in_inline_non_body = False
+                in_para = False
+            s_unquoted = re.sub(r"^>\s?", "", s_strip)
+            if not in_para and INLINE_NON_BODY_PARA_RE.match(s_unquoted):
                 in_inline_non_body = True
+                in_para = True
                 continue
             if in_inline_non_body:
                 continue
+            in_para = True
         c = INLINE_CODE_RE.sub("", ln).count("—")
         if c:
             total += c
@@ -1563,11 +1759,15 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
                 ai_hits.append({"line": line_no, "kind": kind, "match": m.group(0)[:60]})
     ai_hits.sort(key=lambda x: x["line"])
 
-    old_unbal_pairs = _find_unbalanced_markup_with_fp(old_text)
-    new_unbal_pairs = _find_unbalanced_markup_with_fp(new_text)
-    old_unbal_fps = {fp for _, fp in old_unbal_pairs}
+    old_unbal_pairs = _find_unbalanced_markup_with_fp(old_text, check_table_cells=True)
+    new_unbal_pairs = _find_unbalanced_markup_with_fp(new_text, check_table_cells=True)
     new_unbal = [item for item, _ in new_unbal_pairs]
-    newly_unbal = [item for item, fp in new_unbal_pairs if fp not in old_unbal_fps]
+    newly_unbal = _diff_new_by_fp(old_unbal_pairs, new_unbal_pairs)
+
+    old_tbl_pairs = _find_malformed_md_tables_with_fp(old_text)
+    new_tbl_pairs = _find_malformed_md_tables_with_fp(new_text)
+    new_tbl = [item for item, _ in new_tbl_pairs]
+    newly_tbl = _diff_new_by_fp(old_tbl_pairs, new_tbl_pairs)
 
     return {
         "em_dashes_old": old_em,
@@ -1585,6 +1785,8 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
         "old_markup_unbalanced_count": len(old_unbal_pairs),
         "markup_unbalanced": new_unbal,
         "new_markup_unbalanced": newly_unbal,
+        "malformed_tables": new_tbl,
+        "new_malformed_tables": newly_tbl,
     }
 
 
@@ -1669,12 +1871,17 @@ def main() -> int:
         if (args.preflight or not args.old_supp)
         else [(Path(p).name if not p.startswith("git:") else p.split(":", 2)[-1], load_text(p)) for p in args.old_supp]
     )
-    supp_text = "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in supp_files)
-    old_supp_text = "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in old_supp_files) if old_supp_files is not None else None
+    supp_text = "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in supp_files) if args.supp else None
+    is_brand_new_supp = bool(args.old_supp) and all(p in ("/dev/null", os.devnull) for p in args.old_supp)
+    old_supp_text = (
+        None
+        if (old_supp_files is None or is_brand_new_supp)
+        else "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in old_supp_files)
+    )
     refs_text = load_text(args.refs) if args.refs else None
 
     cites = check_citations(old_text, new_text, refs_text)
-    xrefs = check_xrefs(old_text, new_text, supp_text, old_supp_text=old_supp_text)
+    xrefs = check_xrefs(old_text, new_text, supp_text, old_supp_text=old_supp_text, old_supp_is_new=is_brand_new_supp)
     acros = check_acronyms(old_text, new_text)
     hyg = check_hygiene(old_text, new_text, is_preflight=args.preflight)
     supp_chk = check_supp_integrity(old_supp_files, supp_files)
@@ -1735,6 +1942,13 @@ def main() -> int:
             preexisting.append(f"Unbalanced markdown/parens/brackets (pre-existing): {hyg['markup_unbalanced']}")
         else:
             blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal}")
+
+    if hyg["malformed_tables"]:
+        newly_tbl = hyg["new_malformed_tables"]
+        if args.preflight or not newly_tbl:
+            preexisting.append(f"Malformed Markdown table rows (pre-existing): {hyg['malformed_tables']}")
+        else:
+            blockers.append(f"Malformed Markdown table rows on lines: {newly_tbl}")
 
     if supp_chk["markup_unbalanced"]:
         if not args.preflight and supp_chk["new_markup_unbalanced"]:

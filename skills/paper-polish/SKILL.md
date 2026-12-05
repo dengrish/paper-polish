@@ -78,7 +78,7 @@ across commands; keep until **after** the Final Report and green Layer A/verifie
 PP_TMP=$(mktemp -d /tmp/paper_polish.XXXXXX)
 cp "<draft_path>" "$PP_TMP/baseline_draft.md"
 mkdir -p "$PP_TMP/baseline_supp"
-# Copy each pre-existing supplementary file preserving relative paths (e.g. indexed `01_<name>` or `cp --parents`)
+# Copy each pre-existing supplementary file with a deterministic indexed name (e.g. `01_<basename>`, `02_<basename>`)
 # If confirmed Focus-Plan verifier anchor re-binding is planned, snapshot `verify_*.py` into "$PP_TMP/" too
 echo "RUN_TMP=$PP_TMP"
 ```
@@ -109,7 +109,7 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
 - **Dashes & punctuation:** Zero body em dashes (`—`); keep en dashes (`–`) for
   ranges, intervals, and equal compounds (e.g. `1–150 m`, `dose–response`),
   preserve Unicode minus (`−`), forbid spaced parenthetical en dashes (` – `),
-  and never replace dashes with parentheses (overrides `humanizer` §8).
+  and never replace dashes with parentheses (overrides `sciwrite` Pass 3 em-dash advice and `humanizer` §8).
 - **Register & vocabulary:** Keep non-causal statistical phrasing (`associated
   with`, `linked to`, `correlated with`), substantive scientific contrasts (`not
   X, but Y` / `X rather than Y` or split-sentence falsification contrasts when
@@ -126,11 +126,11 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
   claims/caveats intact across Passes 2–3—do not cut `Abstract`, `Results`, or
   `Discussion` numbers or re-round sig figs in Pass 2 (overrides
   `section-guidance.md` L60/L72 and `summary-paragraph.md` Step 5), treat
-  missing `Abstract` moves (never forcing pre-2019 referenced Nature Letter
-  moves) or section-level `section-guidance.md` structure gaps as **advisory
-  notes** rather than structural rewrites, and override `humanizer` **Steps 2 &
-  4** (do not reorder/merge paragraphs or cut sentences if that drops claims or
-  breaks citation/acronym order).
+  `summary-paragraph.md` move/budget findings (never forcing pre-2019 referenced
+  Nature Letter moves) or section-level `section-guidance.md` structure gaps as
+  **advisory notes** rather than structural rewrites, and override `humanizer`
+  **Steps 2 & 4** (do not reorder/merge paragraphs or cut sentences if that
+  drops claims or breaks citation/acronym order).
 
 ### Pass 2 — Scientific Clarity & Consistency (`sciwrite`)
 1. Read `sciwrite/SKILL.md`. If Step 0 flagged `FULL` solely for `>60w` sentences that Pass 1 already cleared (confirmed by post-Pass-1 `--preflight`), narrow Pass 2 to **`SURGICAL`**. In **`SURGICAL`** mode, **skip**
@@ -158,7 +158,7 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
 ### Pass 4 — Adversarial Integrity, Fidelity & Anti-Churn Review (Mandatory)
 
 #### Layer A — Deterministic Script Checks
-First snapshot content hashes for staleness checking (`sha256sum "<draft_path>" [<supp_paths...>] > "<run_tmp>/layer_a.sha256"`), then run the applicable checks (plus any workspace verifier; if Pass 1 made **0 edits**, omit Checks 1 & 4 and run Check 2 against `baseline_draft.md`):
+First snapshot content hashes for staleness checking (`SHA=$(command -v sha256sum >/dev/null && echo sha256sum || echo "shasum -a 256"); $SHA "<draft_path>" [<supp_paths...>] > "<run_tmp>/layer_a.sha256"`), then run the applicable checks (plus any workspace verifier; if Pass 1 made **0 edits**, omit Checks 1 & 4 and run Check 2 against `baseline_draft.md`):
 ```bash
 # 1. End-to-end numeric conservation (baseline -> final; exits 1 on unaccounted drops)
 python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --strict-conservation \
@@ -176,27 +176,31 @@ python3 <paper_polish_dir>/scripts/check_integrity.py --show-all \
 python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --strict-conservation \
   --old <run_tmp>/baseline_supp/<rel> --new <supp_path> [--supp <draft_path>]
 ```
-- **Conservation & Lock rules (Checks 1–2):** Check 1 must exit `0` (`0`
-  `unaccounted`). Check 2 non-zero exit is allowed only for logged Pass-5
-  source-data fixes. *(If Pass 4 restores over-trimmed baseline numbers, patch
-  ONLY the exact restored numeric clause into `pass1_draft.md`—never run
-  `cp draft.md pass1_draft.md`—before re-running Check 2.)*
+- **Conservation & Lock rules (Checks 1–2):** Checks 1–2 must exit `0` (`0`
+  `unaccounted`); a non-zero exit on Check 1 or Check 2 is allowed **only** when
+  every `unaccounted`/mutated token is an explicitly logged, raw-data-verified,
+  Layer-B-confirmed Pass-5 bug fix. *(If Pass 4 restores over-trimmed baseline
+  numbers, patch ONLY the exact restored numeric clause into `pass1_draft.md`—never
+  run `cp draft.md pass1_draft.md`—before re-running Check 2.)*
 - **Integrity boundary (Check 3):** Hard `BLOCKER`s (exit `1`) cover strictly
   mechanical regressions (dropped/unresolved citations, dropped narrative or
   full-file Fig/Supp cross-refs, newly missing Supplement targets vs
   `--old-supp`, newly unbalanced Markdown/math delimiters in draft or `--supp`
-  incl. table cells, newly malformed GFM Markdown tables in `--supp`). Advisory
-  `WARNING`s (acronyms, citation or display-item first-appearance order, mixed
-  spelling, AI tells, em dashes, `>60w` sentences) go to Layer B.
+  incl. table cells, newly malformed GFM Markdown tables in draft or `--supp`).
+  Advisory `WARNING`s (acronyms, citation or display-item first-appearance
+  order, mixed spelling, AI tells, em dashes, `>60w` sentences) go to Layer B.
 - **Supplement non-deletion (Check 4):** Must exit `0` (`0` `unaccounted`) AND
   confirm `0` unintended `partial_count_drops` from pre-existing Supplement text
-  (new archived entries in `added_or_mutated` are expected).
+  (new archived entries in `added_or_mutated` are expected; a non-zero exit is
+  allowed **only** for explicitly logged, raw-data-verified, Layer-B-confirmed
+  Pass-5 bug fixes).
 
 #### Layer B — Fresh-Context Adversarial Diff Review
-Skip Layer B if `baseline -> final` has an empty diff (fixed point). Otherwise
+Skip Layer B only if **both** `baseline_draft -> final_draft` and every
+`baseline_supp -> final_supp` have empty diffs (fixed point). Otherwise
 invoke a **fresh read-only `research` subagent** (fallback: inline paragraph diff
 audit if subagents are unavailable):
-- Generate diffs yourself checking exit status explicitly (`git diff --no-index -U0 --word-diff=plain "<run_tmp>/baseline_draft.md" "<draft_path>" > "<run_tmp>/draft.diff"; rc=$?; [ "$rc" -le 1 ] || exit "$rc"`; do the same for each modified Supplement, using plain `-U0` without `--word-diff=plain` for `/dev/null` new files).
+- Generate diffs yourself checking exit status explicitly (`rc=0; git diff --no-index -U0 --word-diff=plain "<run_tmp>/baseline_draft.md" "<draft_path>" > "<run_tmp>/draft.diff" || rc=$?; [ "$rc" -le 1 ] || exit "$rc"`; do the same for each modified Supplement, using plain `-U0` without `--word-diff=plain` for `/dev/null` new files).
 - Save or paste the diff + verbatim Layer A outputs (`WARNING`s, `unaccounted`,
   `added_or_mutated` with `supp:` contexts, `partial_count_drops`, preexisting
   `archived_in_supp` and `archived_in_supp_rounded` snippets) + any local
@@ -212,7 +216,7 @@ Audit every changed paragraph on 7 points:
 1. **Claim strength:** No silent strengthening, weakening, or dropped scope/caveats.
 2. **Number & sign binding:** Values, CIs, arithmetic complements, thresholds, signs (no double negatives), units, and bare *P*-values stay bound to exact cohorts/estimands/comparators after splits or merges.
 3. **Controls & qualifiers:** Negative controls, `NS` flags, exclusions, limitations, and protocol tags on core claims remain intact *(in `focus` mode, relocating refuted alternative explanations, ruled-out confounders, or obsolete dead-end attempts to the Supplement per the approved section plan is intended—do not confuse with burying main-claim limitations)*.
-4. **Relocation & panel accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); every panel letter (`a`, `b`, `c`...) defined in untouched Main/Extended Data Figure Legends still retains a coherent narrative prose anchor in Main Text; in `focus` mode, edits match the approved section plan, cross-section swaps preserve acronym first-definition order (flagging any citation or Figure/Note order shifts), and Supplement-promoted numbers (`[in supp]` / `[from old supp]` / `(higher: ...)` in `added_or_mutated`) match their Supplement context.
+4. **Relocation & panel accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); every baseline-cited panel letter (`a`, `b`, `c`...) defined in untouched Main/Extended Data Figure Legends still retains a coherent narrative prose anchor in Main Text *(Extended Data panels cited only at whole-figure level or anchored in Methods at baseline need only retain their baseline-level anchor)*; in `focus` mode, edits match the approved section plan, cross-section swaps preserve acronym first-definition order (flagging any citation or Figure/Note order shifts), and Supplement-promoted numbers (`[in supp]` / `[from old supp]` / `(higher: ...)` in `added_or_mutated`) match their Supplement context.
 5. **Terminology & Layer A warnings:** Adjudicate flagged acronyms, citation/display-item order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain term distortion.
 6. **Cross-pass regressions:** No re-introduced em dashes, AI staging, parenthetical-count inflation, awkward seams, or `>60w` body sentences.
 7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers per the approved section plan while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*
@@ -224,17 +228,20 @@ churn to revert, or skill regression), or **`MINOR`**.
 
 #### Fix, Revert & Re-Verify (Max 2 Iterations)
 Before applying Pass 4 patches, confirm neither the draft nor modified
-Supplements changed externally since Layer A ran (`sha256sum -c <run_tmp>/layer_a.sha256`);
+Supplements changed externally since Layer A ran (`SHA=$(command -v sha256sum >/dev/null && echo sha256sum || echo "shasum -a 256"); $SHA -c "<run_tmp>/layer_a.sha256"`);
 if anything changed, stop and report rather than patching a stale diff. Fix
 every `BLOCKER`/`MAJOR` using **sentence-level** reverts for over-trimmed or
 churned clauses (preserving valid Pass 2/3 fixes elsewhere in the same
-paragraph), re-run Layer A (updating `layer_a.sha256`), and invoke a **fresh**
+paragraph), re-run Layer A (updating `layer_a.sha256` and regenerating
+`draft.diff`, `supp_*.diff`, and `layer_a.txt`), and invoke a **fresh**
 read-only Layer B subagent to re-check patched hunks (max **2 iterations**;
 surface remaining ambiguities concisely). Only **after** Layer B passes, apply
 any user-confirmed `verify_*.py` secondary-anchor re-bindings and re-run the
 local verifier. Draft the Final Report **before** cleaning up, and run
-`rm -rf <run_tmp>` **only** if Layer A, Layer B, and local verifiers are green
-(otherwise preserve `<run_tmp>` and report its path for rollback).
+`rm -rf <run_tmp>` **only** if Layer A (with Check 3 green and Checks 1/2/4
+either green or holding solely logged, raw-data-verified, Layer-B-confirmed
+Pass-5 fixes), Layer B, and local verifiers are green (otherwise preserve
+`<run_tmp>` and report its path for rollback).
 
 ## Final Report Format
 

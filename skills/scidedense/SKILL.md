@@ -96,9 +96,11 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        desyncs from `.pdf`/`.png` figures. For promoted findings, note the
        supporting Supplementary/Extended Data Figure or Table (and whether a
        panel is a candidate to promote into a Main Figure). Keep every existing
-       `Figure` (including every panel letter `a`, `b`, `c` defined in untouched
-       Legends), `Table`, `Supplementary Table`, and `Supplementary Fig.`
-       citation in Main Text until figures are regenerated (journals require all
+       `Figure` (including every baseline-cited panel letter `a`, `b`, `c`
+       defined in untouched Main/Extended Data Legends—panels cited only at
+       whole-figure level or anchored in Methods at baseline need only retain
+       their baseline-level anchor), `Table`, `Supplementary Table`, and
+       `Supplementary Fig.` citation in Main Text until figures are regenerated (journals require all
        display items to be cited in Main Text, and Pass 4 blocks dropped refs),
        and preserve sequential first-appearance order for citations and display
        items whenever local verifiers or venue rules enforce it.
@@ -170,7 +172,10 @@ Evaluate each parenthetical and numeric expression in Main Text in order:
 
 ### 3. DROP ONLY IF Purely Redundant
 - **Arithmetic duplicates** implied by adjacent figures in the same clause
-  (`16 of 20 (80.0%)` -> `16 of 20`; redundant differences).
+  (`16 of 20 (80.0%)` -> `16 of 20`; redundant differences)—drop from Main Text
+  only when the dropped token already appears in (or is archived into) the
+  Supplement or elsewhere in the same file, so `--strict-conservation` still
+  exits `0`.
 - **Same-file duplicates** already stated in the previous sentence, a cited
   legend, or Methods in the same file.
 
@@ -244,12 +249,14 @@ supporting analyses summarized in crisp qualitative sentences pointing to the Su
    in `check_integrity.py`; repeat `--supp` / `--old-supp` for multiple files.)*
 5. **Close gaps and check mutations.** Inspect `unaccounted`, `added_or_mutated`,
    and `partial_count_drops`. Higher-precision Supplement matches (`−0.0089` vs
-   `−0.00891`) appear under `Archived in supp (higher)` and need no copy. Restore
-   or archive every real dropped statistic (omit only verifiable arithmetic
-   duplicates or rounding equivalents like `100.0%` -> `100%`), confirm `0`
-   typos/sign/unit flips in `added_or_mutated` (in `focus` mode, entries tagged
-   `[in supp]`, `[from old supp]`, or `(higher: ...)` are valid only when
-   intentionally promoted from the Supplement), and re-run until clean.
+   `−0.00891`) appear under `Archived in supp (higher)` and need no copy, and
+   format equivalents (`100.0%` -> `100%`) match automatically. Restore or
+   archive every remaining `unaccounted` token—including dropped arithmetic
+   duplicates not yet present in the Supplement—so `--strict-conservation`
+   exits `0`, confirm `0` typos/sign/unit flips in `added_or_mutated` (in
+   `focus` mode, entries tagged `[in supp]`, `[from old supp]`, or `(higher:
+   ...)` are valid only when intentionally promoted from the Supplement), and
+   re-run until clean.
 6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words,
    parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`),
    unique numeric tokens, max sentence length (`>60w` count) before -> after,

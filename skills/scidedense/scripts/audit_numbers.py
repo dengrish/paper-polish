@@ -27,15 +27,18 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 SUP_EXP_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 MINUS_TRANS = str.maketrans({"−": "-", "—": " ", "μ": "µ"})
 
-# Strip non-data superscripts on statistical/biological symbols (e.g. *R*², R^2, χ², σ⁷⁰, s⁻¹)
+# Strip non-data superscripts/subscripts on statistical/biological symbols (e.g. *R*², R^2, s^{-1}, *R*<sup>2</sup>, *t*<sub>1/2</sub>)
 SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[-+]?\d+\}?")
+_HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([-+–]?\d+)\s*</sup>", re.IGNORECASE)
+_HTML_SYMBOL_SUP_RE = re.compile(r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*[-+–]?\d+\s*</sup>", re.IGNORECASE)
+_HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
 
 # Normalize Unicode superscript exponents & LaTeX braces on base 10
 # (e.g. 10⁻⁸⁵ -> 10^-85, 10^{-85} -> 10^-85, 2x10⁻⁵ -> 2x10^-5, 2X10^{-5} -> 2X10^-5, 2\times10^{-5} -> 2×10^-5)
@@ -170,6 +173,8 @@ def load_text(spec: str) -> str:
         if ":" not in rest:
             raise ValueError(f"Invalid git spec {spec!r}; expected git:<rev>:<path>")
         rev, path = rest.split(":", 1)
+        if not rev or rev.startswith("-"):
+            raise ValueError(f"Invalid git revision {rev!r} in {spec!r}")
         try:
             return subprocess.check_output(["git", "show", f"{rev}:{path}"], text=True, stderr=subprocess.DEVNULL)
         except subprocess.CalledProcessError:
@@ -257,11 +262,11 @@ def _strip_citations_preserving_intervals(text: str) -> str:
                 return m.group(0)
         before = text[max(0, m.start() - 45):m.start()]
         if "," in grp or "–" in grp or "-" in grp:
-            if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+            if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\*{0,2}\s*[:=,]?\s*$", before, re.IGNORECASE):
                 return m.group(0)
             if len(nums) == 2 and nums[0] < nums[1]:
                 m_prev = re.search(
-                    r"(?<![A-Za-z0-9_])\*{0,2}(-?\d+(?:\.\d+)?)(%?)\*{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
+                    r"(?<![A-Za-z0-9_])[*`]{0,2}(-?\d+(?:\.\d+)?)(%?)[*`]{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
                     before,
                 )
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
@@ -270,7 +275,7 @@ def _strip_citations_preserving_intervals(text: str) -> str:
                         m_prev.group(2) == "%"
                         or "." in m_prev.group(1)
                         or m_prev.group(1).startswith("-")
-                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\*{0,2}\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
                     ):
                         return m.group(0)
         return ""
@@ -306,7 +311,7 @@ def _mask_panel_xrefs(text: str) -> str:
 
 
 _UNSIGNED_NUM = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
-_SCI_NUM_UNSIGNED = rf"(?:10\^[-+]?\d+|{_UNSIGNED_NUM}(?:[eE][-+]?\d+)?)"
+_SCI_NUM_UNSIGNED = rf"(?:10\^[-+]?\d+|{_UNSIGNED_NUM}(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?)"
 _SCI_NUM_SIGNED = rf"(?:[-+])?{_SCI_NUM_UNSIGNED}"
 # Unspaced ASCII hyphen ranges propagate unambiguous units (avoiding algebraic `1-2x`, `10-3m`).
 _HYPHEN_SAFE_SIMPLE_UNIT = (
@@ -361,19 +366,22 @@ def preprocess_for_numbers(text: str) -> str:
     t = _mask_panel_xrefs(t)
     t = DECADE_AGE_RE.sub(" ", t)
     t = LATEX_TIMES_RE.sub("×", t)
+    # Normalize Unicode minus, Greek micro, exponent en-dashes, and HTML sup/sub BEFORE symbol-superscript
+    # stripping and range-unit propagation so `s^{−1}`, `10<sup>-5</sup>`, `*t*<sub>1/2</sub>`, and `10^–5–10^–3%` parse cleanly
+    t = t.translate(MINUS_TRANS)
+    t = re.sub(r"(?<=[eE\^])–(?=\d)|(?<=\^\{)–(?=\d)", "-", t)
+    t = _HTML_TEN_SUP_RE.sub(lambda m: "10^" + m.group(1).replace("–", "-"), t)
+    t = _HTML_SYMBOL_SUP_RE.sub(r"\1", t)
+    t = _HTML_SUB_SPAN_RE.sub("", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
-    # Normalize Unicode minus, Greek micro, and base-10 exponents (incl. `10^{–5}`) BEFORE range-unit propagation
-    # so `10^{−5}`, `10^{–5}`, and `−10.0–−2.5%` parse cleanly while preserving `1–2×10^-5`
-    t = t.translate(MINUS_TRANS)
-    t = re.sub(r"(?<=[eE])–(?=\d)|(?<=\^\{)–(?=\d)", "-", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
     t = _propagate_range_units(t)
-    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold` and `3.4-fold-8.6-fold`)
+    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold`, `10³- and 10⁴-fold`, and `3.4-fold-8.6-fold`)
     # BEFORE dash splitting while leaving spaced `10 fold-dark` untouched.
     t = re.sub(
-        r"(?<![A-Za-z0-9_.])(\d+(?:,\d{3})*(?:\.\d+)?)-(?=\s+(?:and|or|to)\s+\d+(?:,\d{3})*(?:\.\d+)?-fold(?![A-Za-z0-9_]|-[A-Za-z]))",
+        rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})-(?=\s+(?:and|or|to)\s+{_SCI_NUM_SIGNED}-fold(?![A-Za-z0-9_]|-[A-Za-z]))",
         r"\1×",
         t,
         flags=re.IGNORECASE,
@@ -465,7 +473,10 @@ def find_higher_precision_supp_matches(
     # Count non-leading significant digits (Decimal.as_tuple().digits has no leading zeros for nonzero)
     if sig_digits < 2:
         return []
-    quant = Decimal(1).scaleb(tok_exp)
+    try:
+        quant = Decimal(1).scaleb(tok_exp)
+    except DecimalException:
+        return []
     matches: list[tuple[Decimal, str]] = []
     for cand_tok, cand_dec, cand_exp in supp_index.get((is_neg, unit), ()):
         if cand_exp >= tok_exp:
@@ -476,7 +487,7 @@ def find_higher_precision_supp_matches(
                 or cand_dec.quantize(quant, rounding=ROUND_HALF_EVEN) == tok_dec
             ):
                 matches.append((abs(cand_dec - tok_dec), cand_tok))
-        except InvalidOperation:
+        except DecimalException:
             continue
     matches.sort(key=lambda x: (x[0], x[1]))
     return [tok_str for _, tok_str in matches]
@@ -626,8 +637,10 @@ def relaxed_key(tok: str) -> str:
             if dec == 0:
                 return f"0{unit}"
             norm = dec.normalize()
+            if norm == 0:
+                return f"{t}{unit}"
             return f"{norm}{unit}"
-    except InvalidOperation:
+    except DecimalException:
         return f"{t}{unit}"
 
 
@@ -741,11 +754,13 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
             flush()
             continue
         if s == "$$":
-            buf.append(s)
+            if not (body_only and skip_level is not None):
+                buf.append(s)
             in_display_math = not in_display_math
             continue
         if in_display_math:
-            buf.append(s)
+            if not (body_only and skip_level is not None):
+                buf.append(s)
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
