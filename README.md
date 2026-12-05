@@ -52,12 +52,12 @@ cp -r skills/scidedense skills/paper-polish .agents/skills/
 ## Usage
 
 ### Via your coding/writing agent
-Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers, runs Step 0 Pre-Flight, presents the density metrics and recommended scope (**Standard** vs. **Focus** mode), and asks how you want to proceed before making edits (skipping the prompt if you specify a mode upfront):
+Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers, runs Step 0 Pre-Flight, presents the density metrics and recommended scope (**Standard** vs. **Focus** mode), and asks how you want to proceed before making edits (skipping the prompt if you specify a mode upfront). In **Focus mode**, it lays out a **per-section plan** (what stays quantified, what moves or promotes with rationale, and how Main/Extended Data/Supplementary figures are affected) for your approval before editing:
 ```text
 Run /paper-polish on draft.md
 ```
 
-Or run `scidedense` standalone (it likewise reports density metrics + recommendation and asks whether to run **Standard** or **Focus** mode unless specified upfront):
+Or run `scidedense` standalone (it likewise reports density metrics + recommendation, asks whether to run **Standard** or **Focus** mode unless specified upfront, and presents the per-section Focus Plan + figure impact for approval before editing in Focus mode):
 ```text
 Run /scidedense on draft.md
 ```

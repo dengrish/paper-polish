@@ -24,26 +24,41 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
 When invoked standalone, **always measure density first** (via `../paper-polish/scripts/check_integrity.py --preflight` when available, or a quick section count), **show the user the density metrics and your mode recommendation, and prompt them to choose** before editing prose (skip the prompt only if they already explicitly specified `standard` or `focus` upfront):
 
 - **Standard mode (recommended when `≤ 4.5` numbers/sentence and no crowded subsections):** Sentence-level de-densification. Relocates Rule-2 secondary parentheticals, parallel replicates, and auxiliary sub-counts from triggered paragraphs while keeping Rule-1 numbers for every existing claim. Safe and idempotent on repeat passes.
-- **Focus mode (recommended when `> 4.5` numbers/sentence or crowded Results subsections are flagged, or when requested):** Story-first section refocusing:
-  1. **Subsection triage before editing:** For each Results subsection, list
-     **(a) 1–2 Core Headline Results** (these keep full Rule-1 numbers alongside
-     the main figure walkthrough) and **(b) Supporting / Sensitivity / Ablation
-     Analyses** (keep a concise **1-sentence qualitative takeaway** stating
-     direction, null/`NS` status, scope/caveat, and an exact Supplementary
-     Note/Table pointer; relocate their full numbers, CIs, *P*-values, and
-     subgroup splits losslessly into the matching Supplementary Note). Keep
-     every existing `Figure`, `Table`, `Supplementary Table`, and
-     `Supplementary Fig.` citation in Main Text (journals require all display
-     items to be cited in Main Text, and Pass 4 blocks dropped display-item refs).
-  2. **Two-way check (promote when warranted):** If a major finding (e.g. an
-     independent external replication or decisive orthogonal validation) sits
-     buried in the Supplement while an auxiliary sensitivity crowds Main Text,
-     flag or promote it during subsection triage (promoted numbers appear in
-     `added_or_mutated` tagged `[in supp]` and must match the Supplement verbatim).
-  3. **Same lossless & verifier guarantees:** Every relocated supporting
-     analysis still preserves its qualitative control/caveat in Main Text and
-     must pass `audit_numbers.py` (`0` unaccounted numbers). If a local
-     verifier pins relocated secondary numbers to the main draft, flag it and
+- **Focus mode (recommended when `> 4.5` numbers/sentence or crowded Results subsections are flagged, or when requested):** Story-first section refocusing with a **mandatory per-section plan before editing**:
+  1. **Present a per-section Focus Plan & wait for approval:** Before making any
+     edits (skip the pause only if the user already gave a section plan or
+     explicitly requested autonomous execution), read the crowded Results
+     subsections, companion Supplement(s), and **Figure Legends / `FIGURE_SPEC.md`**
+     and lay out a concise plan for **each Results subsection**:
+     - **Keep quantified (1–2 Core Headline Results):** the core findings (kept
+       with full Rule-1 numbers) and their linked Main Figure panels.
+     - **Propose moving to Supplement (what + target Note/Table + why):** each
+       supporting, sensitivity, or ablation analysis proposed to move, *why* it
+       is secondary to the subsection's story, and the **1-sentence qualitative
+       takeaway** (direction, null/`NS` status, scope/caveat, exact Supplement
+       pointer) that stays in Main Text.
+     - **Propose promoting from Supplement (if any + why):** any high-impact
+       finding buried in the Supplement (e.g. external replication or decisive
+       orthogonal validation) worth elevating into Main Text (promoted values
+       appear in `added_or_mutated` tagged `[in supp]` and must match verbatim).
+     - **Figure & display-item impact:** apply **Main-Figure gravity**—any
+       analysis occupying a dedicated Main Figure panel (`Fig. Xc`) defaults to
+       staying anchored in Main Text (either as a Core Headline Result or with a
+       crisp qualitative panel walkthrough pointing to `Fig. Xc` and the matching
+       Supplementary Note). If a Main Figure panel only illustrates a secondary
+       sensitivity/ablation, flag it as an **advisory candidate to move to an
+       Extended Data / Supplementary Figure** (with rationale)—never silently
+       edit figure files, panel numbering, or legends without explicit approval.
+       For promoted findings, note the supporting Supplementary/Extended Data
+       Figure or Table (and whether a panel could be promoted to a Main Figure).
+       Keep every existing `Figure`, `Table`, `Supplementary Table`, and
+       `Supplementary Fig.` citation in Main Text unless the user explicitly
+       approves removing or moving that display item (journals require all
+       display items to be cited in Main Text, and Pass 4 blocks dropped refs).
+  2. **Same lossless & verifier guarantees:** Every relocated supporting
+     analysis preserves its qualitative control/caveat in Main Text and must
+     pass `audit_numbers.py` (`0` unaccounted numbers). If a local verifier pins
+     relocated secondary numbers to the main draft, flag it in the plan and
      (with user confirmation) re-bind those secondary anchors to the Supplement
      rather than leaving Main Text crowded.
 
@@ -133,17 +148,21 @@ qualitative sentences pointing to the Supplement.
 
 ## Procedure
 
-1. **Discover companions, run Pre-Flight & confirm mode.** Scan `<draft_dir>` (and any
-   `supplement*` / `si` subfolder) for `SUPPLEMENTARY*.md`, `SI*.md`,
-   `supplement*.md`, `extended_data*.md`. Run density triage, present the
-   metrics + recommendation (`Standard` vs. `Focus`), and wait for the user's
-   choice (unless already specified upfront). Save a baseline copy if untracked
-   or git is dirty.
+1. **Discover companions, run Pre-Flight & confirm mode (plus Focus Plan).** Scan
+   `<draft_dir>` (and any `supplement*` / `si` subfolder) for `SUPPLEMENTARY*.md`,
+   `SI*.md`, `supplement*.md`, `extended_data*.md` (plus `FIGURE_SPEC.md` or
+   figure legends). Run density triage, present the metrics + recommendation
+   (`Standard` vs. `Focus`), and wait for the user's choice (unless already
+   specified upfront). If **`Focus` mode** is chosen, inspect the crowded Results
+   subsections, Supplement, and Figure Legends, present the **per-section Focus
+   Plan** (what stays, what moves/promotes and why, and figure/panel impact), and
+   wait for approval before editing. Save a baseline copy once edits are approved
+   if untracked or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
    Results (and Abstract/Discussion only if bloated), skipping legends,
-   `:::figure` divs, tables, and Methods unless asked. In Standard mode, edit
-   only triggered paragraphs; in Focus mode, follow subsection triage across
-   crowded Results subsections—never full-file `write_file`. Keep at most one
+   `:::figure` divs, tables, and Methods unless explicitly approved in the plan.
+   In Standard mode, edit only triggered paragraphs; in Focus mode, execute the
+   approved per-section plan—never full-file `write_file`. Keep at most one
    Supplement pointer per de-densified paragraph and track lifted values by
    subsection.
 3. **Archive preserving sequential Note order.**

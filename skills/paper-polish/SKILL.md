@@ -66,10 +66,13 @@ python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
 1. Show a compact summary of the density metrics (body words, mean/max sentence length, `>60w` count, content parentheticals/sentence, inline numbers/sentence, any high-density sections `> 4.5` nums/sent, dense trigger count, hygiene counts) plus the **recommended mode & pass scope** (and flag any missing/ambiguous Supplement or local verifier scripts).
 2. Prompt the user to choose:
    - **Standard mode** (recommended when inline numbers/sentence `≤ 4.5` and no crowded sections): sentence-level Pass 1 per Pre-Flight (`FULL`/`TARGETED`/`SKIP`) + Passes 2–4.
-   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): refocus each Results subsection on **1–2 core quantified results** and move supporting/sensitivity analyses to the Supplement + Passes 2–4 (and ask whether to re-bind any relocated secondary local-verifier anchors to the Supplement).
+   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): present a **per-section Focus Plan** (what stays quantified, what moves/promotes with rationale, and Main/Extended Data/Supplementary figure impact) for approval before editing + Passes 2–4 (and ask whether to re-bind any relocated secondary local-verifier anchors to the Supplement).
    - **Custom scope / report-only** (e.g. Passes 2–3 only, specific sections, or dry-run without editing).
 
-Only **after** the user confirms an edit mode, snapshot baselines in a unique checkpoint folder (print and substitute the literal `<run_tmp>` path across commands; remove after Pass 4):
+Only **after** edits are approved (after Step 0 in Standard mode, or after the
+per-section Focus Plan is approved in Focus mode), snapshot baselines in a
+unique checkpoint folder (print and substitute the literal `<run_tmp>` path
+across commands; remove after Pass 4):
 ```bash
 PP_TMP=$(mktemp -d /tmp/paper_polish.XXXXXX)
 cp "<draft_path>" "$PP_TMP/baseline_draft.md"
@@ -83,7 +86,7 @@ echo "RUN_TMP=$PP_TMP"
 - **Otherwise, read `scidedense/SKILL.md` first** so all relocation invariants apply:
   - *Standard `TARGETED` (`TARGETED_OR_SKIP`):* inspect only Pre-Flight dense trigger sentences for Rule-2 bloat.
   - *Standard `FULL`:* run `scidedense`'s full surgical workflow.
-  - *`focus` mode (story-first section refocusing):* run `scidedense`'s subsection triage—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways with exact Supplementary pointers (keeping every existing `Figure`/`Table`/`Supplementary Table`/`Supplementary Fig.` citation in Main Text, and re-binding relocated secondary local-verifier anchors only when confirmed in Step 0).
+  - *`focus` mode (story-first section refocusing):* before editing (unless the user already supplied a section plan or asked to run autonomously), inspect Results subsections, Supplement(s), and Figure Legends / `FIGURE_SPEC.md`, present `scidedense`'s **per-section Focus Plan** (1–2 Core Headline Results kept, proposed moves/promotions with rationale, and Main/ED/Supp figure impact), and wait for approval. Then execute the approved plan—keeping every existing display-item citation in Main Text (never silently editing figures/legends), and re-binding relocated secondary local-verifier anchors only when confirmed.
 - **Conservation gate** (whenever Pass 1 edits): run
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
@@ -168,10 +171,10 @@ Audit every changed paragraph on 7 points:
 1. **Claim strength:** No silent strengthening, weakening, or dropped scope/caveats.
 2. **Number & sign binding:** Values, CIs, arithmetic complements, thresholds, signs (no double negatives), units, and bare *P*-values stay bound to exact cohorts/estimands/comparators after splits or merges.
 3. **Controls & qualifiers:** Negative controls, `NS` flags, exclusions, limitations, and protocol tags remain intact.
-4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); any `focus`-mode numbers promoted into Main Text (`[in supp]` in `added_or_mutated`) match `--supp` verbatim.
+4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); in `focus` mode, edits match the approved section plan, every cited Main Figure panel retains a coherent narrative anchor in Main Text, and Supplement-promoted numbers (`[in supp]` in `added_or_mutated`) match `--supp` verbatim.
 5. **Terminology & Layer A warnings:** Adjudicate flagged acronyms, citation order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain term distortion.
 6. **Cross-pass regressions:** No re-introduced em dashes, AI staging, parenthetical-count inflation, awkward seams, or `>60w` body sentences.
-7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers to the matching Supplementary Note while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*
+7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers per the approved section plan while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*
 
 Require a `PASS`/`FAIL` verdict tagging each finding **`BLOCKER`** (factual,
 numeric, sign, entity, claim-strength, citation/ref, or dropped-control error),
