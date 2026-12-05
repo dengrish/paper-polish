@@ -52,12 +52,12 @@ cp -r skills/scidedense skills/paper-polish .agents/skills/
 ## Usage
 
 ### Via your coding/writing agent
-Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers in the same directory:
+Point `/paper-polish` at your main draft—it automatically discovers sibling supplementary files (`SUPPLEMENTARY*.md`, `SI*.md`, `extended_data*.md`), `REFERENCES*.md`, and local verification helpers, runs Step 0 Pre-Flight, presents the density metrics and recommended scope (**Standard** vs. **Focus** mode), and asks how you want to proceed before making edits (skipping the prompt if you specify a mode upfront):
 ```text
 Run /paper-polish on draft.md
 ```
 
-Or run `scidedense` standalone when a draft is already clean at the sentence level but overloaded with parenthetical statistics:
+Or run `scidedense` standalone (it likewise reports density metrics + recommendation and asks whether to run **Standard** or **Focus** mode unless specified upfront):
 ```text
 Run /scidedense on draft.md
 ```

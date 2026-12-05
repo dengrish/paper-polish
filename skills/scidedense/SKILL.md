@@ -21,14 +21,10 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
 
 ## Modes: Standard vs. Focus (Story-First Section Refocusing)
 
-- **Standard mode (default):** Sentence-level de-densification. Relocates
-  Rule-2 secondary parentheticals, parallel replicates, and auxiliary sub-counts
-  from triggered paragraphs while keeping Rule-1 numbers for every existing
-  claim. Safe and idempotent on repeat passes.
-- **Focus mode (opt-in, story-first):** Use when the user asks to refocus
-  Results subsections on **1–2 core results** and move supporting analyses to
-  the Supplement, or when Pre-Flight flags high inline numeric density
-  (`> 4.5` numbers/sentence across body prose or a Results subsection):
+When invoked standalone, **always measure density first** (via `../paper-polish/scripts/check_integrity.py --preflight` when available, or a quick section count), **show the user the density metrics and your mode recommendation, and prompt them to choose** before editing prose (skip the prompt only if they already explicitly specified `standard` or `focus` upfront):
+
+- **Standard mode (recommended when `≤ 4.5` numbers/sentence and no crowded subsections):** Sentence-level de-densification. Relocates Rule-2 secondary parentheticals, parallel replicates, and auxiliary sub-counts from triggered paragraphs while keeping Rule-1 numbers for every existing claim. Safe and idempotent on repeat passes.
+- **Focus mode (recommended when `> 4.5` numbers/sentence or crowded Results subsections are flagged, or when requested):** Story-first section refocusing:
   1. **Subsection triage before editing:** For each Results subsection, list
      **(a) 1–2 Core Headline Results** (these keep full Rule-1 numbers alongside
      the main figure walkthrough) and **(b) Supporting / Sensitivity / Ablation
@@ -129,9 +125,12 @@ qualitative sentences pointing to the Supplement.
 
 ## Procedure
 
-1. **Discover companions & snapshot baseline.** Scan `<draft_dir>` (and any
+1. **Discover companions, run Pre-Flight & confirm mode.** Scan `<draft_dir>` (and any
    `supplement*` / `si` subfolder) for `SUPPLEMENTARY*.md`, `SI*.md`,
-   `supplement*.md`, `extended_data*.md`. Save a baseline copy if untracked or git is dirty.
+   `supplement*.md`, `extended_data*.md`. Run density triage, present the
+   metrics + recommendation (`Standard` vs. `Focus`), and wait for the user's
+   choice (unless already specified upfront). Save a baseline copy if untracked
+   or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
    Results (and Abstract/Discussion only if bloated), skipping legends,
    `:::figure` divs, tables, and Methods unless asked. Edit only triggered

@@ -50,7 +50,7 @@ Before asking questions, scan `<draft_dir>` (and any `supplement*` / `si`
 subfolder, plus sibling `scripts/` or `src/` folders for verifiers) for:
 - **Supplement(s):** `SUPPLEMENTARY*.md`, `SI*.md`, `supplement*.md`, `extended_data*.md` (pass all via repeated `--supp`; prose rules apply to `.tex`, scripts target Markdown).
 - **References & verifiers:** `REFERENCES*.md`, `refs*.md`, `bibliography*.md`; local helpers (e.g. `numbers.json`, `FIGURE_SPEC.md`, `verify_*.py` — respect existing Note order/anchors before Pass 1 and re-check after Pass 4).
-Ask only if the archival target is ambiguous, or if no Supplement exists and Step 0 recommends `FULL` Pass 1.
+Flag any ambiguous archival target or missing Supplement during the Step 0 confirmation prompt below.
 
 Snapshot baselines in a unique checkpoint folder (print and substitute the
 literal `<run_tmp>` path across commands; remove after Pass 4):
@@ -64,18 +64,23 @@ echo "RUN_TMP=$PP_TMP"
 
 ## Sequential Procedure
 
-### Step 0 — Pre-Flight Triage
-Run [scripts/check_integrity.py](./scripts/check_integrity.py) before reading prose (for `.tex`, triage manually; resolve `<scidedense_dir>` to `../scidedense` next to `<paper_polish_dir>`):
+### Step 0 — Pre-Flight Triage & Mode Confirmation
+Run [scripts/check_integrity.py](./scripts/check_integrity.py) before reading or editing prose (for `.tex`, triage manually; resolve `<scidedense_dir>` to `../scidedense` next to `<paper_polish_dir>`):
 ```bash
 python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
   --new "<draft_path>" [--supp "<supp_path>"] [--refs "<refs_path>"]
 ```
-Use `Recommended Pass Scope` to configure Passes 1–3.
+**Always present the Pre-Flight metrics and ask the user how to proceed before editing** (skip the prompt only if the user already explicitly named the mode upfront, e.g. `"standard mode"`, `"focus mode"`, or `"dry-run"`):
+1. Show a compact summary of the density metrics (body words, mean/max sentence length, `>60w` count, content parentheticals/sentence, inline numbers/sentence, any high-density sections `> 4.5` nums/sent, dense trigger count, hygiene counts) plus the **recommended mode & pass scope** (and flag any missing/ambiguous Supplement).
+2. Prompt the user to choose:
+   - **Standard mode** (recommended when inline numbers/sentence `≤ 4.5` and no crowded sections): sentence-level Pass 1 per Pre-Flight (`FULL`/`TARGETED`/`SKIP`) + Passes 2–4.
+   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): refocus each Results subsection on **1–2 core quantified results** and move supporting/sensitivity analyses to the Supplement + Passes 2–4.
+   - **Custom scope / report-only** (e.g. Passes 2–3 only, specific sections, or dry-run without editing).
 
 ### Pass 1 — Lossless De-Densification (`scidedense`)
-- **`SKIP`:** No Pass 1 edits (unless the user explicitly requests **`focus` mode**).
-- **`TARGETED` (`TARGETED_OR_SKIP`) or `FULL`:** Read `scidedense/SKILL.md` so all relocation invariants apply. In `TARGETED` mode, inspect only Pre-Flight dense trigger sentences for Rule-2 bloat; in `FULL` mode, run its full surgical workflow.
-- **`focus` mode (story-first section refocusing):** When requested by the user (or accepted after a Pre-Flight high-numeric-density advisory `> 4.5` numbers/sentence), run `scidedense`'s subsection triage first—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways pointing to the matching Supplementary Note (and re-binding any relocated secondary local-verifier anchors from Main Text to the Supplement).
+- **`SKIP`:** No Pass 1 edits (unless the user chose **`focus` mode** in Step 0).
+- **`TARGETED` (`TARGETED_OR_SKIP`) or `FULL` (Standard mode):** Read `scidedense/SKILL.md` so all relocation invariants apply. In `TARGETED` mode, inspect only Pre-Flight dense trigger sentences for Rule-2 bloat; in `FULL` mode, run its full surgical workflow.
+- **`focus` mode (story-first section refocusing):** Run `scidedense`'s subsection triage first—anchoring each Results subsection on **1–2 quantified core results** while summarizing supporting/sensitivity analyses in 1-sentence qualitative takeaways pointing to the matching Supplementary Note (and re-binding any relocated secondary local-verifier anchors from Main Text to the Supplement).
 - **Conservation gate** (whenever Pass 1 edits): run
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
