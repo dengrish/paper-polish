@@ -1534,8 +1534,15 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(ci._count_inline_numbers("Fit yielded R^2 = 0.85 across 1.2e-5 sites (`chr7:100-200`)."), 2)
 
         # 2. Inline `### Table 1 | ...` headings must not hijack section attribution in crowded_sections,
+        #    `## Summary` / `## 1. Abstract` are excluded from crowded_sections,
         #    and `has_supp=False` must surface companion SUPPLEMENTARY.md guidance in focus_mode_advisory.
         with_table_heading = (
+            "## Summary\n\n"
+            "Across 12 cohorts (5,426 rows), transfer reached 35.5% versus 24.8% (+10.6 pp, *P* = 0.0015).\n"
+            "Subgroups gave 17.4%, 19.2%, 21.5%, and 24.7% across 4, 8, and 12 bins.\n"
+            "Controls shifted 34.4% to 20.1% with 15.5 pp, 10.0 pp, and 6.4 pp gains (*P* = 0.0085).\n"
+            "Holdout splits scored 29.5% vs 29.8% across 5,000 draws and 14 folds (2.5 × 10^{-4}).\n"
+            "Pairs hit 68.9%, 64.2%, 61.6%, and 111 of 123 signs across 19 sources.\n\n"
             "## Results\n\n"
             "### Cohort overview\n\n"
             "### Table 1 | Summary of cohorts\n\n"
@@ -1560,10 +1567,10 @@ class TestCheckIntegrity(unittest.TestCase):
             new_f = td / "new.md"
             supp_f = td / "supp.md"
             old_f.write_text("## Results\n\nPrimary assay reached 42.1% (*P* = 0.003).\n")
-            supp_f.write_text("## Supplementary Note 1\n\nExternal validation reached 77.4% (*P* = 0.0002).\n")
+            supp_f.write_text("## Supplementary Note 1\n\nExternal validation reached 77.4% and 68.42% (*P* = 0.0002).\n")
             new_f.write_text(
                 "## Results\n\nPrimary assay reached 42.1% (*P* = 0.003); "
-                "external validation reached 77.4% alongside a typo 99.9%.\n"
+                "external validation reached 77.4% and 68.4% alongside a typo 99.9%.\n"
             )
             r_json = subprocess.run(
                 [sys.executable, str(AUDIT_SCRIPT), "--json", "--old", str(old_f), "--new", str(new_f), "--supp", str(supp_f)],
@@ -1573,6 +1580,8 @@ class TestCheckIntegrity(unittest.TestCase):
             added = {item["token"]: item for item in json.loads(r_json.stdout)["conservation"]["added_or_mutated"]}
             self.assertTrue(added["77.4%"]["in_supp"])
             self.assertTrue(added["77.4%"].get("supp_contexts"))
+            self.assertTrue(added["68.4%"]["in_supp"])
+            self.assertEqual(added["68.4%"]["supp_higher_match"], "68.42%")
             self.assertFalse(added["99.9%"]["in_supp"])
 
             r_txt = subprocess.run(
@@ -1582,7 +1591,8 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(r_txt.returncode, 0)
             self.assertIn("77.4%", r_txt.stdout)
             self.assertIn("[in supp]", r_txt.stdout)
-            self.assertNotIn("99.9%         [in supp]", r_txt.stdout)
+            self.assertIn("[in supp (higher: 68.42%)]", r_txt.stdout)
+            self.assertNotIn("99.9%         [in supp", r_txt.stdout)
 
             r_strict = subprocess.run(
                 [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old_f), "--new", str(new_f)],

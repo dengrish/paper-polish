@@ -548,7 +548,7 @@ def compute_density(text: str) -> dict:
     nums_per_s = round(total_nums / max(total_sents, 1), 2)
     crowded_sections = []
     for (s_line, s_title), st in sorted(sec_stats.items()):
-        if st["sents"] >= 5 and not re.match(r"^abstract\b", s_title, re.IGNORECASE):
+        if st["sents"] >= 5 and not re.match(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:abstract|summary)\b", s_title, re.IGNORECASE):
             nps = round(st["nums"] / st["sents"], 2)
             pps = round(st["parens"] / st["sents"], 2)
             if nps > 4.5:

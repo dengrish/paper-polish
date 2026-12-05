@@ -43,8 +43,9 @@ Pre-Flight recommendations without editing files.
    `Tables`, and `References` untouched unless asked or fixing a concrete
    factual/typo bug. Use surgical `edit_file` calls—never full-file `write_file`.
 5. **Large-file hygiene (`>60 KB`).** Read body sections in chunks (skipping
-   legends, tables, Methods, References) and read only the targeted section or
-   tail of long Supplements.
+   editing legends, tables, Methods, and References; spot-check them read-only
+   when verifying `sciwrite` Passes 4–5 consistency) and read only the targeted
+   section or tail of long Supplements.
 
 ## Companion Discovery
 
@@ -66,7 +67,7 @@ python3 <paper_polish_dir>/scripts/check_integrity.py --preflight --show-all \
 1. Show a compact summary of the density metrics (body words, mean/max sentence length, `>60w` count, content parentheticals/sentence, inline numbers/sentence, any high-density sections `> 4.5` nums/sent, dense trigger count, hygiene counts) plus the **recommended mode & pass scope** (and flag any missing/ambiguous Supplement or local verifier scripts).
 2. Prompt the user to choose:
    - **Standard mode** (recommended when inline numbers/sentence `≤ 4.5` and no crowded sections): sentence-level Pass 1 per Pre-Flight (`FULL`/`TARGETED`/`SKIP`) + Passes 2–4.
-   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): present a **per-section Focus Plan** (what stays quantified, what moves/promotes with rationale, and Main/Extended Data/Supplementary figure impact) for approval before editing + Passes 2–4 (and ask whether to re-bind any relocated secondary local-verifier anchors to the Supplement).
+   - **Focus mode** (recommended when inline numbers/sentence `> 4.5` or crowded Results subsections are flagged): present a **per-section Focus Plan** (what stays quantified, what moves/promotes with rationale, Main/Extended Data/Supplementary figure impact, and any local verifier anchor updates) for approval before editing + Passes 2–4.
    - **Custom scope / report-only** (e.g. Passes 2–3 only, specific sections, or dry-run without editing).
 
 Only **after** edits are approved (after Step 0 in Standard mode, or after the
@@ -86,7 +87,7 @@ echo "RUN_TMP=$PP_TMP"
 - **Otherwise, read `scidedense/SKILL.md` first** so all relocation invariants apply:
   - *Standard `TARGETED` (`TARGETED_OR_SKIP`):* inspect only Pre-Flight dense trigger sentences for Rule-2 bloat.
   - *Standard `FULL`:* run `scidedense`'s full surgical workflow.
-  - *`focus` mode (story-first section refocusing):* before editing (unless the user already supplied a section plan or asked to run autonomously), inspect Results subsections, Supplement(s), and Figure Legends / `FIGURE_SPEC.md`, present `scidedense`'s **per-section Focus Plan** (1–2 Core Headline Results kept, proposed moves/promotions with rationale, and Main/ED/Supp figure impact), and wait for approval. Then execute the approved plan—keeping every existing display-item citation in Main Text (never silently editing figures/legends), and re-binding relocated secondary local-verifier anchors only when confirmed.
+  - *`focus` mode (story-first section refocusing):* before editing (unless the user already supplied a section plan or asked to run autonomously), inspect Results subsections, Supplement(s), and Figure Legends / `FIGURE_SPEC.md`, present `scidedense`'s **per-section Focus Plan** (1–2 Core Headline Results kept, proposed moves/promotions with rationale, Main/ED/Supp figure impact, and any local verifier anchors affected), and wait for approval. Then execute the approved prose plan—keeping current figure numbering and every existing display-item citation intact (log any approved figure/panel restructurings as an advisory follow-up list for a separate figure-regeneration step), and re-binding relocated secondary local-verifier anchors only when confirmed in the plan.
 - **Conservation gate** (whenever Pass 1 edits): run
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
@@ -102,7 +103,9 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
 - **Dashes:** Zero em dashes (`—`); keep en dashes (`–`) for ranges, intervals,
   and equal compounds (e.g. `1–150 m`, `dose–response`).
 - **Register & vocabulary:** Keep non-causal statistical phrasing (`associated
-  with`, `linked to`, `correlated with`) and domain terms; formal register (no
+  with`, `linked to`, `correlated with`), substantive scientific contrasts (`not
+  X, but Y` / `X rather than Y` when both halves carry mechanistic or
+  falsification content), and domain terms; formal register (no
   contractions/asides); never invent unverified details (Supplement/data-verified
   clarifications are fine).
 - **Formatting & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins,
@@ -117,19 +120,23 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
    `references/section-guidance.md` and `references/summary-paragraph.md` unless
    Abstract or section structure is flagged; load them in `FULL` mode as needed.
 2. Apply `sciwrite` Passes 1–5 (plus Pass 6 when `summary-paragraph.md` is loaded)
-   per Step 0 scope (`SURGICAL`: concrete defects and cross-doc consistency only;
-   zero lateral rewrites), keeping Pass-1 locked numbers and citations intact.
+   per Step 0 scope (`SURGICAL`: concrete defects, cross-doc consistency, and—after
+   `focus` mode—narrative transitions in Pass-1-rewritten paragraphs plus
+   Abstract/Discussion consistency with moved/promoted results; zero lateral
+   rewrites), keeping Pass-1 locked numbers and citations intact.
 3. Fix `sciwrite` Pass-5 factual/numeric bugs only when verified against raw
    source data/JSONs, and log each fix explicitly.
 
 ### Pass 3 — Natural Voice (`humanizer`)
 1. Skip Pass 3 on a **repeat run** with `0` Pre-Flight em dashes/AI tells AND `0`
    edits in Passes 1–2.
-2. Read `humanizer/SKILL.md` and apply surgical edits under the overrides above:
-   on a **first polish**, scan body prose for non-regex structural tells (forced
-   triads, shallow `-ing` phrases, staged openers, one-line closers) even if
-   Pre-Flight reports `SURGICAL` / `SURGICAL_OR_SKIP`; on a **repeat run** in
-   `SURGICAL` mode, review only flagged lines and paragraphs touched by Passes 1–2.
+2. Read `humanizer/SKILL.md` and apply surgical edits only to genuine AI tells
+   under the overrides above (override `humanizer` step 4—do not rewrite clean
+   paragraphs wholesale): on a **first polish**, scan body prose for non-regex
+   structural tells (forced triads, shallow `-ing` phrases, staged openers,
+   one-line closers) even if Pre-Flight reports `SURGICAL` / `SURGICAL_OR_SKIP`;
+   on a **repeat run** in `SURGICAL` mode, review only flagged lines and
+   paragraphs touched by Passes 1–2.
 
 ### Pass 4 — Adversarial Integrity, Fidelity & Anti-Churn Review (Mandatory)
 
@@ -164,8 +171,10 @@ audit if subagents are unavailable):
 - Generate the word diff yourself (`git diff --no-index -U0 --word-diff=plain "<run_tmp>/baseline_draft.md" "<draft_path>" || true`, plus each modified Supplement using `/dev/null` for new files).
 - Paste the diff + verbatim Layer A outputs (`WARNING`s, `unaccounted`,
   `added_or_mutated`, `partial_count_drops`, preexisting `archived_in_supp` and
-  `archived_in_supp_rounded` snippets) inline if `<= 40 KB` (else split by section). Pass workspace paths to draft,
-  Supplement, refs, and provenance files to cross-check Notes, Legends, and Tables.
+  `archived_in_supp_rounded` snippets) **plus the approved Focus Plan (in `focus`
+  mode)** inline if `<= 40 KB` (else split by section). Pass workspace paths to
+  draft, Supplement, refs, and provenance files to cross-check Notes, Legends,
+  and Tables.
 
 Audit every changed paragraph on 7 points:
 1. **Claim strength:** No silent strengthening, weakening, or dropped scope/caveats.

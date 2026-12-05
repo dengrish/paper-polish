@@ -27,9 +27,11 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
 - **Focus mode (recommended when `> 4.5` numbers/sentence or crowded Results subsections are flagged, or when requested):** Story-first section refocusing with a **mandatory per-section plan before editing**:
   1. **Present a per-section Focus Plan & wait for approval:** Before making any
      edits (skip the pause only if the user already gave a section plan or
-     explicitly requested autonomous execution), read the crowded Results
-     subsections, companion Supplement(s), and **Figure Legends / `FIGURE_SPEC.md`**
-     and lay out a concise plan for **each Results subsection**:
+     explicitly requested autonomous execution), read the Results subsections,
+     companion Supplement(s), and **Figure Legends / `FIGURE_SPEC.md`** and lay
+     out a concise plan for **each Results subsection** (marking already-lean
+     subsections `≤ 4.5` nums/sent as *"already lean — leave untouched"* unless
+     promoting a Supplement finding):
      - **Keep quantified (1–2 Core Headline Results):** the core findings (kept
        with full Rule-1 numbers) and their linked Main Figure panels.
      - **Propose moving to Supplement (what + target Note/Table + why):** each
@@ -40,21 +42,25 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
      - **Propose promoting from Supplement (if any + why):** any high-impact
        finding buried in the Supplement (e.g. external replication or decisive
        orthogonal validation) worth elevating into Main Text (promoted values
-       appear in `added_or_mutated` tagged `[in supp]` and must match verbatim).
+       appear in `added_or_mutated` tagged `[in supp]` or `[in supp (higher: ...)]`
+       and must match the Supplement). Flag any **Abstract / Discussion**
+       sentence whose headline emphasis should be updated to match promoted or
+       demoted results.
      - **Figure & display-item impact:** apply **Main-Figure gravity**—any
        analysis occupying a dedicated Main Figure panel (`Fig. Xc`) defaults to
        staying anchored in Main Text (either as a Core Headline Result or with a
        crisp qualitative panel walkthrough pointing to `Fig. Xc` and the matching
        Supplementary Note). If a Main Figure panel only illustrates a secondary
-       sensitivity/ablation, flag it as an **advisory candidate to move to an
-       Extended Data / Supplementary Figure** (with rationale)—never silently
-       edit figure files, panel numbering, or legends without explicit approval.
-       For promoted findings, note the supporting Supplementary/Extended Data
-       Figure or Table (and whether a panel could be promoted to a Main Figure).
-       Keep every existing `Figure`, `Table`, `Supplementary Table`, and
-       `Supplementary Fig.` citation in Main Text unless the user explicitly
-       approves removing or moving that display item (journals require all
-       display items to be cited in Main Text, and Pass 4 blocks dropped refs).
+       sensitivity/ablation, log it as an **advisory candidate for a separate
+       figure-regeneration step** (moving to Extended Data / Supplementary
+       Figures, with rationale)—do not edit figure files, panel numbering, or
+       legends during the prose pass, so text never desyncs from `.pdf`/`.png`
+       figures. For promoted findings, note the supporting Supplementary/Extended
+       Data Figure or Table (and whether a panel is a candidate to promote into
+       a Main Figure). Keep every existing `Figure`, `Table`, `Supplementary
+       Table`, and `Supplementary Fig.` citation in Main Text until figures are
+       regenerated (journals require all display items to be cited in Main Text,
+       and Pass 4 blocks dropped refs).
   2. **Same lossless & verifier guarantees:** Every relocated supporting
      analysis preserves its qualitative control/caveat in Main Text and must
      pass `audit_numbers.py` (`0` unaccounted numbers). If a local verifier pins

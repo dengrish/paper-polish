@@ -869,14 +869,20 @@ def main() -> int:
     for tok in added_exact:
         rk = relaxed_key(tok)
         if rk not in old_relaxed:
-            in_supp = bool(supp_nums) and (tok in supp_nums or rk in supp_relaxed)
+            in_supp_exact = bool(supp_nums) and (tok in supp_nums or rk in supp_relaxed)
+            hp_matches = [] if (in_supp_exact or not supp_round_index) else find_higher_precision_supp_matches(tok, supp_round_index)
+            in_supp = in_supp_exact or bool(hp_matches)
             item = {
                 "token": tok,
                 "in_supp": in_supp,
                 "context": new_nums[tok][0],
             }
-            if in_supp:
+            if in_supp_exact:
                 item["supp_contexts"] = supp_rk_ctxs.get(rk, [])[:2]
+            elif hp_matches:
+                item["supp_higher_match"] = hp_matches[0]
+                item["supp_higher_matches"] = hp_matches
+                item["supp_contexts"] = [supp_nums[m][0] for m in hp_matches[:2] if m in supp_nums]
             added_novel.append(item)
 
     partial_drops = find_partial_count_drops(
@@ -962,7 +968,12 @@ def main() -> int:
             print(f"    - {item['token']:14s} | ...{item['context']}...")
         print(f"Added/mutated in main (new): {c['added_or_mutated_count']}")
         for item in c["added_or_mutated"]:
-            tag = " [in supp]" if item.get("in_supp") else ""
+            if item.get("supp_higher_match"):
+                tag = f" [in supp (higher: {item['supp_higher_match']})]"
+            elif item.get("in_supp"):
+                tag = " [in supp]"
+            else:
+                tag = ""
             print(f"    + {item['token']:14s}{tag} | ...{item['context']}...")
         if c["partial_count_drops_count"]:
             limit = None if args.show_all else 25
