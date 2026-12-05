@@ -92,7 +92,7 @@ echo "RUN_TMP=$PP_TMP"
   `python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --old <run_tmp>/baseline_draft.md --new <draft_path> [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>]`.
   Archive or restore every substantive `unaccounted` token and real dropped
   statistic in `partial_count_drops`, with `0` typos/sign/unit flips in
-  `added_or_mutated` (in `focus` mode, entries tagged `[in supp]` or `[in supp (higher: ...)]` are valid when intentionally promoted from the Supplement).
+  `added_or_mutated` (in `focus` mode, entries tagged `[in supp]`, `[from old supp]`, or `(higher: ...)` are valid when intentionally promoted from the Supplement).
 - **Always** snapshot `<run_tmp>/pass1_draft.md` (`cp <draft_path> <run_tmp>/pass1_draft.md`) before Pass 2, even after zero edits.
 
 ### Scientific-Register Overrides for Passes 2–3
@@ -180,7 +180,7 @@ Audit every changed paragraph on 7 points:
 1. **Claim strength:** No silent strengthening, weakening, or dropped scope/caveats.
 2. **Number & sign binding:** Values, CIs, arithmetic complements, thresholds, signs (no double negatives), units, and bare *P*-values stay bound to exact cohorts/estimands/comparators after splits or merges.
 3. **Controls & qualifiers:** Negative controls, `NS` flags, exclusions, limitations, and protocol tags on core claims remain intact *(in `focus` mode, relocating refuted alternative explanations, ruled-out confounders, or obsolete dead-end attempts to the Supplement per the approved section plan is intended—do not confuse with burying main-claim limitations)*.
-4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); in `focus` mode, edits match the approved section plan, every cited Main Figure panel retains a coherent narrative anchor in Main Text, cross-section swaps preserve acronym first-definition order (flagging any citation or Figure/Note order shifts), and Supplement-promoted numbers (`[in supp]` / `[in supp (higher: ...)]` in `added_or_mutated`) match `--supp`.
+4. **Relocation accuracy:** Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical Note pointers per paragraph and no spurious pointers); in `focus` mode, edits match the approved section plan, every cited Main Figure panel retains a coherent narrative anchor in Main Text, cross-section swaps preserve acronym first-definition order (flagging any citation or Figure/Note order shifts), and Supplement-promoted numbers (`[in supp]` / `[from old supp]` / `(higher: ...)` in `added_or_mutated`) match the Supplement.
 5. **Terminology & Layer A warnings:** Adjudicate flagged acronyms, citation order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain term distortion.
 6. **Cross-pass regressions:** No re-introduced em dashes, AI staging, parenthetical-count inflation, awkward seams, or `>60w` body sentences.
 7. **Anti-churn:** No over-trimming of headline/primary statistics (Rule-1); no gratuitous lateral rewrites or localized style drift (`vs` -> `versus` only on edited lines). *(In `focus` mode, relocating supporting/sensitivity analysis numbers per the approved section plan while keeping a crisp qualitative takeaway, null/caveat status, and exact pointer in Main Text is intended—not over-trimming.)*

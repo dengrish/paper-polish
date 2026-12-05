@@ -43,10 +43,13 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        clause) qualitative takeaway** (direction, null/`NS` status, scope/caveat,
        exact Supplement pointer) that stays in Main Text (purely obsolete
        exploratory dead ends may be archived wholly in the Supplement when
-       explicitly approved in the plan, preserving 100% numeric conservation).
-       **Do not bury core falsifications, primary negative controls, or boundary
-       conditions limiting the paper's own main claim**—keep those clearly
-       stated in Main Text.
+       explicitly approved in the plan, preserving 100% numeric conservation;
+       if the removed text held the sole Main-Text citation to a reference or
+       display item, keep a 1-clause pointer carrying it or flag the orphaned
+       reference/table for explicit cleanup so Pass 4's dropped-ref blocker
+       isn't tripped). **Do not bury core falsifications, primary negative
+       controls, or boundary conditions limiting the paper's own main claim**—keep
+       those clearly stated in Main Text.
      - **Propose promoting / restoring from Supplement (if any + why):** flag
        any Supplement result that should move (back) into Main Text—either
        because **(a) a Results subsection became too thin** (`< 1–2` quantified
@@ -54,9 +57,9 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        over-trimmed) or **(b) a Supplementary finding grew stronger/decisive**
        (e.g. after additional analyses, external replication, or orthogonal
        validation). Promoted values appear in `added_or_mutated` tagged
-       `[in supp]` or `[in supp (higher: ...)]` and must match the Supplement.
-       Flag any **Abstract / Discussion** sentence whose headline emphasis
-       should be updated to match promoted or demoted results.
+       `[in supp]`, `[from old supp]`, or `(higher: ...)` and must match the
+       Supplement. Flag any **Abstract / Discussion** sentence whose headline
+       emphasis should be updated to match promoted or demoted results.
      - **Propose moving or swapping across Results subsections (if warranted +
        why):** flag when a result fits another subsection's narrative or Main
        Figure better, or when swapping a secondary analysis in a crowded
@@ -215,8 +218,8 @@ qualitative sentences pointing to the Supplement.
    or archive every real dropped statistic (omit only verifiable arithmetic
    duplicates or rounding equivalents like `100.0%` -> `100%`), confirm `0`
    typos/sign/unit flips in `added_or_mutated` (in `focus` mode, entries tagged
-   `[in supp]` or `[in supp (higher: ...)]` are valid only when intentionally
-   promoted from the Supplement), and re-run until clean.
+   `[in supp]`, `[from old supp]`, or `(higher: ...)` are valid only when
+   intentionally promoted from the Supplement), and re-run until clean.
 6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words,
    parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`),
    unique numeric tokens, max sentence length (`>60w` count) before -> after,
