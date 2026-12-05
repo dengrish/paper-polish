@@ -73,6 +73,9 @@ CODE_FENCE_RE = re.compile(
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 MD_LINK_TARGET_RE = re.compile(r"\[([^\[\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+MD_REF_DEF_RE = re.compile(
+    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$"
+)
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 _HR_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
@@ -109,17 +112,16 @@ NON_BODY_HEADING_RE = re.compile(
     r"|publisher['’]?s?\s+note\b"
     r"|reprints\s+and\s+permissions\b"
     r"|open\s+access\b"
-    r"|correspondence\b"
+    r"|materials\s+and\s+correspondence\b"
+    r"|correspondence(?:\s+(?:and\s+(?:requests|materials)|to|information))?$"
     r"|references\b|bibliography\b"
     r"|acknowledg(?:e?ments?)?\b"
     r"|author\s+contributions?\b"
     r"|competing\s+(?:financial\s+)?interests?\b"
-    r"|conflicts?\s+of\s+interest\b"
-    r"|declaration\s+of\s+interests?\b"
-    r"|availability\s+of\s+data\b"
-    r"|data(?:,?\s+materials?)?,?\s+(?:and\s+(?:code|software)\s+)?availability\b"
-    r"|code\s+availability\b"
-    r"|resource\s+availability\b"
+    r"|conflicts?\s+of\s+interests?\b"
+    r"|declaration\s+of\s+(?:competing\s+)?interests?\b"
+    r"|availability\s+of\s+(?:data|code|materials)\b"
+    r"|(?:data|code|software|materials|resource)(?:(?:,\s*and\s+|,\s*|\s+and\s+)(?:data|code|software|materials|resource))*\s+availability\b"
     r"|reporting\s+summary\b"
     r"|funding\b"
     r"|(?:inclusion\s+and\s+)?ethics(?:\s+(?:statement|declarations?))?\b"
@@ -157,7 +159,7 @@ _PANEL_XREF_SINGULAR_RE = re.compile(
 )
 _PANEL_TOK_MASK_RE = re.compile(rf"(?:[–\-]\s*)?{_PANEL_TOK}(?:\s*[–\-])?")
 DECADE_AGE_RE = re.compile(
-    r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0)s\b",
+    r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0\s*[–\-]\s*)?(?:[2-9]0)s\b",
     re.IGNORECASE,
 )
 
@@ -232,27 +234,43 @@ def strip_references_section(text: str) -> str:
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[2020–2024]`, `CI: [12, 18]`, `Median 45 [32, 58]`, or padded `[ 1 ]`."""
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
     def repl(m: re.Match) -> str:
         grp = m.group(1)
         if not grp or grp[0].isspace() or grp[-1].isspace():
             return m.group(0)
-        nums = [int(x) for x in re.findall(r"\d+", grp)]
-        if any(x == 0 or x > 500 for x in nums):
-            return m.group(0)
-        before = text[max(0, m.start() - 40):m.start()]
+        parts = re.split(r"\s*,\s*", grp.strip())
+        nums: list[int] = []
+        for part in parts:
+            rng = re.split(r"\s*[–\-]\s*", part)
+            if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
+                a, b = int(rng[0]), int(rng[1])
+                if not (0 < a <= b <= 500 and (b - a) <= 50):
+                    return m.group(0)
+                nums.extend([a, b])
+            elif len(rng) == 1 and rng[0].isdigit():
+                n = int(rng[0])
+                if not (0 < n <= 500):
+                    return m.group(0)
+                nums.append(n)
+            else:
+                return m.group(0)
+        before = text[max(0, m.start() - 45):m.start()]
         if "," in grp or "–" in grp or "-" in grp:
-            if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+            if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
                 return m.group(0)
             if len(nums) == 2 and nums[0] < nums[1]:
-                m_prev = re.search(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)(%?)\s+$", before)
+                m_prev = re.search(
+                    r"(?<![A-Za-z0-9_])\*{0,2}(-?\d+(?:\.\d+)?)(%?)\*{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
+                    before,
+                )
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
                     pre_num = before[:m_prev.start()]
                     if (
                         m_prev.group(2) == "%"
                         or "." in m_prev.group(1)
                         or m_prev.group(1).startswith("-")
-                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
                     ):
                         return m.group(0)
         return ""
@@ -288,29 +306,47 @@ def _mask_panel_xrefs(text: str) -> str:
 
 
 _UNSIGNED_NUM = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
-_SIGNED_NUM = rf"(?:[-+])?{_UNSIGNED_NUM}"
+_SCI_NUM_UNSIGNED = rf"(?:10\^[-+]?\d+|{_UNSIGNED_NUM}(?:[eE][-+]?\d+)?)"
+_SCI_NUM_SIGNED = rf"(?:[-+])?{_SCI_NUM_UNSIGNED}"
+# Unspaced ASCII hyphen ranges propagate unambiguous units (avoiding algebraic `1-2x`, `10-3m`).
+_HYPHEN_SAFE_SIMPLE_UNIT = (
+    r"(?:%|pp|min|hrs?|k?Da|[kMG]?Hz|kb|Mb|Gb|bp|nt|aa|[munpfµ]?mol|[kcdmunpfµ][gLlmMsV]|[kMGT]B|×)"
+)
+_HYPHEN_SAFE_UNIT_ALT = rf"(?:{_HYPHEN_SAFE_SIMPLE_UNIT}(?:/{_DENOM_UNIT})?|{_SIMPLE_UNIT}/{_DENOM_UNIT})"
+
 _RANGE_FOLD_ENDASH_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.])({_SIGNED_NUM})\s*–\s*({_SIGNED_NUM})-fold(?![A-Za-z0-9_-])",
+    rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})\s*–\s*({_SCI_NUM_SIGNED})-fold(?![A-Za-z0-9_]|-[A-Za-z])",
     re.IGNORECASE,
 )
 _RANGE_FOLD_HYPHEN_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.-])({_UNSIGNED_NUM})-({_UNSIGNED_NUM})-fold(?![A-Za-z0-9_-])",
+    rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})-({_SCI_NUM_SIGNED})-fold(?![A-Za-z0-9_]|-[A-Za-z])",
     re.IGNORECASE,
 )
 _RANGE_UNIT_ENDASH_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.])({_SIGNED_NUM})\s*–\s*({_SIGNED_NUM})({_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
+    rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})\s*–\s*({_SCI_NUM_SIGNED})({_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
 )
 _RANGE_UNIT_HYPHEN_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.-])({_UNSIGNED_NUM})-({_UNSIGNED_NUM})({_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
+    rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})-({_SCI_NUM_SIGNED})({_HYPHEN_SAFE_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
 )
+_HYPHEN_ID_PREFIX_RE = re.compile(r"[A-Za-z0-9_]-$")
 
 
 def _propagate_range_units(text: str) -> str:
     """Propagate shared trailing `-fold` or attached units (`%`, `×`, `kb`, `µm`) across range dashes (`3.4–8.6-fold`, `13.6–37.5%`)."""
-    t = _RANGE_FOLD_ENDASH_RE.sub(r"\1× \2×", text)
-    t = _RANGE_FOLD_HYPHEN_RE.sub(r"\1× \2×", t)
-    t = _RANGE_UNIT_ENDASH_RE.sub(r"\1\3 \2\3", t)
-    t = _RANGE_UNIT_HYPHEN_RE.sub(r"\1\3 \2\3", t)
+    def _sub_fold(m: re.Match) -> str:
+        if _HYPHEN_ID_PREFIX_RE.search(m.string[max(0, m.start() - 2):m.start()]):
+            return m.group(0)
+        return f"{m.group(1)}× {m.group(2)}×"
+
+    def _sub_unit(m: re.Match) -> str:
+        if _HYPHEN_ID_PREFIX_RE.search(m.string[max(0, m.start() - 2):m.start()]):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(3)} {m.group(2)}{m.group(3)}"
+
+    t = _RANGE_FOLD_ENDASH_RE.sub(_sub_fold, text)
+    t = _RANGE_FOLD_HYPHEN_RE.sub(_sub_fold, t)
+    t = _RANGE_UNIT_ENDASH_RE.sub(_sub_unit, t)
+    t = _RANGE_UNIT_HYPHEN_RE.sub(_sub_unit, t)
     return t
 
 
@@ -327,23 +363,23 @@ def preprocess_for_numbers(text: str) -> str:
     t = LATEX_TIMES_RE.sub("×", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
-    # Normalize Unicode minus, Greek micro, and base-10 exponents BEFORE range-unit propagation
-    # so `10^{−5}` and `−10.0–−2.5%` parse cleanly while preserving `1–2×10^-5`
+    # Normalize Unicode minus, Greek micro, and base-10 exponents (incl. `10^{–5}`) BEFORE range-unit propagation
+    # so `10^{−5}`, `10^{–5}`, and `−10.0–−2.5%` parse cleanly while preserving `1–2×10^-5`
     t = t.translate(MINUS_TRANS)
-    t = re.sub(r"(?<=[eE])–(?=\d)", "-", t)
+    t = re.sub(r"(?<=[eE])–(?=\d)|(?<=\^\{)–(?=\d)", "-", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
     t = _propagate_range_units(t)
-    t = _normalize_dashes_for_numbers(t)
-    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold`) to fold-change unit `×`
-    # while leaving spaced `10 fold-dark` untouched.
+    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold` and `3.4-fold-8.6-fold`)
+    # BEFORE dash splitting while leaving spaced `10 fold-dark` untouched.
     t = re.sub(
-        r"(?<![A-Za-z0-9_.])(\d+(?:,\d{3})*(?:\.\d+)?)-(?=\s+(?:and|or|to)\s+\d+(?:,\d{3})*(?:\.\d+)?-fold(?![A-Za-z0-9_-]))",
+        r"(?<![A-Za-z0-9_.])(\d+(?:,\d{3})*(?:\.\d+)?)-(?=\s+(?:and|or|to)\s+\d+(?:,\d{3})*(?:\.\d+)?-fold(?![A-Za-z0-9_]|-[A-Za-z]))",
         r"\1×",
         t,
         flags=re.IGNORECASE,
     )
-    t = re.sub(r"(?<=\d)-fold(?![A-Za-z0-9_-])", "×", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<=\d)-fold(?![A-Za-z0-9_]|-[A-Za-z])", "×", t, flags=re.IGNORECASE)
+    t = _normalize_dashes_for_numbers(t)
     # Split grid dimensions like `3x3`, `3.5x3.5`, `3X3`, `10×10` without splitting scientific notation `5.4×10^-3`
     t = re.sub(r"(?<=\d)[×xX](?=(?!10\^)\d)", " ", t)
     return t
@@ -613,6 +649,14 @@ def extract_numbers_with_context(text: str) -> dict[str, list[str]]:
     return found
 
 
+def extract_numbers_from_files(texts: list[str]) -> dict[str, list[str]]:
+    merged: dict[str, list[str]] = {}
+    for text in texts:
+        for tok, ctxs in extract_numbers_with_context(text).items():
+            merged.setdefault(tok, []).extend(ctxs)
+    return merged
+
+
 def strip_methods_and_legends(text: str) -> str:
     """Strip non-body sections (anchored H2/H3 + H1 References), Pandoc figure divs, and inline figure/table legends/footnotes."""
     return "\n\n".join(iter_paragraphs(text, body_only=True))
@@ -722,7 +766,7 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
             continue
         if body_only and skip_level is not None:
             continue
-        if s.startswith("|") or _HR_RE.match(s):
+        if s.startswith("|") or _HR_RE.match(s) or MD_REF_DEF_RE.match(ln):
             flush()
             continue
         if not body_only and (FENCED_DIV_OPEN_RE.match(s) or FENCED_DIV_CLOSE_RE.match(s)):
@@ -803,6 +847,8 @@ def prose_metrics(text: str, body_only: bool = False) -> dict:
         clean_p = _strip_citations_preserving_intervals(strip_urls_and_links(para))
         for s in split_sentences(clean_p):
             w = count_words(s)
+            if w == 0:
+                continue
             all_p = re.findall(r"\(([^)]*)\)", s)
             total_words += w
             total_parens += len(all_p)
@@ -826,18 +872,23 @@ def main() -> int:
     ap.add_argument("--supp", action="append", default=[], help="Companion supplementary file(s)")
     ap.add_argument("--old-supp", action="append", default=[], help="Optional baseline supplementary file(s) for multiset diffing")
     ap.add_argument(
+        "--strict-conservation",
+        action="store_true",
+        help="Exit 1 if any removed number is unaccounted (neither in --new nor in --supp)",
+    )
+    ap.add_argument(
         "--strict-no-add",
         action="store_true",
-        help="Exit 1 if any unaccounted drop, new/mutated number, or (without --supp) partial occurrence drop appears",
+        help="Exit 1 if any unaccounted drop, new/mutated number, or unarchived (NOT in supp) partial occurrence drop appears",
     )
-    ap.add_argument("--show-all", action="store_true", help="Print all higher-precision matches and partial count drops")
+    ap.add_argument("--show-all", action="store_true", help="Print all higher-precision matches, Supplement contexts, and partial count drops")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     args = ap.parse_args()
 
     old_text = load_text(args.old)
     new_text = load_text(args.new)
-    supp_text = "\n\n".join(load_text(p) for p in args.supp)
-    old_supp_text = "\n\n".join(load_text(p) for p in args.old_supp) if args.old_supp else None
+    supp_texts = [load_text(p) for p in args.supp]
+    old_supp_texts = [load_text(p) for p in args.old_supp] if args.old_supp else None
 
     old_metrics = prose_metrics(old_text, body_only=False)
     new_metrics = prose_metrics(new_text, body_only=False)
@@ -846,8 +897,8 @@ def main() -> int:
 
     old_nums = extract_numbers_with_context(old_text)
     new_nums = extract_numbers_with_context(new_text)
-    supp_nums = extract_numbers_with_context(supp_text)
-    old_supp_nums = extract_numbers_with_context(old_supp_text) if old_supp_text is not None else None
+    supp_nums = extract_numbers_from_files(supp_texts)
+    old_supp_nums = extract_numbers_from_files(old_supp_texts) if old_supp_texts is not None else None
 
     old_relaxed = {relaxed_key(k) for k in old_nums}
     new_relaxed = {relaxed_key(k) for k in new_nums}
@@ -1037,6 +1088,9 @@ def main() -> int:
             else:
                 tag = ""
             print(f"    + {item['token']:14s}{tag} | ...{item['context']}...")
+            if args.show_all and item.get("supp_contexts"):
+                for sc in item["supp_contexts"][:2]:
+                    print(f"      {'':14s}   supp: ...{sc}...")
         if c["partial_count_drops_count"]:
             limit = None if args.show_all else 25
             shown = c["partial_count_drops"][:limit]
@@ -1068,7 +1122,9 @@ def main() -> int:
                     for sc in item["supp_contexts"][:2]:
                         print(f"      {'':14s}   supp: ...{sc}...")
 
-    if args.strict_no_add and (unaccounted or added_novel or (not args.supp and partial_drops)):
+    if args.strict_conservation and unaccounted:
+        return 1
+    if args.strict_no_add and (unaccounted or added_novel or any(not d["in_supp"] for d in partial_drops)):
         return 1
     return 0
 

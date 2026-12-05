@@ -28,13 +28,22 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
 - **Focus mode (recommended when `> 4.5` numbers/sentence or crowded Results subsections are flagged, or when requested):** Story-first section refocusing with a **mandatory per-section plan before editing**:
   1. **Present a per-section Focus Plan & wait for approval:** Before making any
      edits (skip the pause only if the user already gave a section plan or
-     explicitly requested autonomous execution), read the Results subsections,
-     companion Supplement(s), and **Figure Legends / `FIGURE_SPEC.md`** and lay
-     out a concise plan for **each Results subsection** (marking balanced
-     subsections as *"already balanced — leave untouched"* unless a promotion,
-     thin-section restoration, or cross-section swap improves them):
-     - **Keep quantified (1–2 Core Headline Results):** the core findings (kept
-       with full Rule-1 numbers) and their linked Main Figure panels.
+     explicitly requested autonomous execution), read `Abstract`, `Discussion`,
+     all `Results` subsections, companion Supplement(s), and **Figure Legends /
+     `FIGURE_SPEC.md`** and lay out a concise plan for **each Results
+     subsection** (marking balanced subsections as *"already balanced — leave
+     untouched"* unless a promotion, thin-section restoration, or cross-section
+     swap improves them):
+     - **Keep quantified (Core Headline Results — two-tier multi-panel rule):**
+       in standard subsections (`1–3` Main panels), anchor on **1–2 core
+       headline findings** (full Rule-1 numbers) and their linked Main Figure
+       panels. In multi-panel subsections (`≥4` Main panels, e.g. 5–6 panel
+       *Nature* figures), choose explicitly between **(a)** proposing secondary
+       panels for Extended Data in the advisory figure list (keeping crisp
+       qualitative walkthroughs until figures regenerate) or **(b)** keeping **1
+       core headline contrast per retained Main panel** while relocating all
+       sensitivity checks, ablations, subgroup splits, and refuted alternatives
+       to the Supplement.
      - **Propose moving to Supplement (what + target Note/Table + why):** each
        supporting, sensitivity, or ablation analysis—plus **refuted alternative
        explanations, ruled-out confounders, and failed/dead-end exploratory
@@ -44,10 +53,11 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        exact Supplement pointer) that stays in Main Text (purely obsolete
        exploratory dead ends may be archived wholly in the Supplement when
        explicitly approved in the plan, preserving 100% numeric conservation;
-       if the removed text held the sole Main-Text citation to a reference or
-       display item, keep a 1-clause pointer carrying it or flag the orphaned
-       reference/table for explicit cleanup so Pass 4's dropped-ref blocker
-       isn't tripped). **Do not bury core falsifications, primary negative
+       **hard gate:** during the prose pass, **never delete the sole Main-Text
+       citation to a reference or display item**—keep a minimal 1-clause anchor
+       carrying it and log the orphaned ref/table for a separate post-prose
+       renumbering/cleanup pass so Check 3 and sequential citation verifiers
+       never break). **Do not bury core falsifications, primary negative
        controls, or boundary conditions limiting the paper's own main claim**—keep
        those clearly stated in Main Text.
      - **Propose promoting / restoring from Supplement (if any + why):** flag
@@ -56,19 +66,24 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        core results after a main finding was refuted, weakened, removed, or
        over-trimmed) or **(b) a Supplementary finding grew stronger/decisive**
        (e.g. after additional analyses, external replication, or orthogonal
-       validation). Promoted values appear in `added_or_mutated` tagged
-       `[in supp]`, `[from old supp]`, or `(higher: ...)` and must match the
-       Supplement. Flag any **Abstract / Discussion** sentence (plus any
-       downstream sync notes for companion `COVER_LETTER.md` / `FIGURE_SPEC.md`,
-       without editing those files silently) whose headline emphasis should be
-       updated to match promoted or demoted results.
+       validation). **Default to copy-promoting** (keeping full provenance
+       intact in Supplement Tables/Notes); sanitize promoted text against any
+       Main-Text style locks (e.g. no backticks or internal model codes).
+       Promoted values appear in `added_or_mutated` tagged `[in supp]`, `[from
+       old supp]`, or `(higher: ...)` and must match their printed `supp:`
+       context snippets. Plan all matching **Abstract / Discussion** numeric
+       rebalancing inside Pass 1 (before snapshotting `pass1_draft.md`), and
+       flag any downstream sync notes for companion `COVER_LETTER.md` /
+       `FIGURE_SPEC.md` without editing them silently.
      - **Propose moving or swapping across Results subsections (if warranted +
        why):** flag when a result fits another subsection's narrative or Main
        Figure better, or when swapping a secondary analysis in a crowded
        subsection with a stronger result in another subsection gives both a
-       cleaner 1–2 core-result arc—explicitly noting any downstream shift in
-       **Figure/Table/Supplementary Note order, citation order, or acronym
-       first-definition placement**.
+       cleaner core-result arc. **Hard gate:** never execute a cross-section
+       swap during the prose pass if it reorders sequential citations, Figures,
+       Tables, or Supplementary Notes enforced by venue rules or local
+       verifiers—log it as an advisory post-prose restructuring item unless the
+       user explicitly approves a coordinated renumbering pass.
      - **Figure & display-item impact:** apply **Main-Figure gravity**—any
        analysis occupying a dedicated Main Figure panel (`Fig. Xc`) defaults to
        staying anchored in Main Text (either as a Core Headline Result or with a
@@ -81,17 +96,19 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        desyncs from `.pdf`/`.png` figures. For promoted findings, note the
        supporting Supplementary/Extended Data Figure or Table (and whether a
        panel is a candidate to promote into a Main Figure). Keep every existing
-       `Figure`, `Table`, `Supplementary Table`, and `Supplementary Fig.`
+       `Figure` (including every panel letter `a`, `b`, `c` defined in untouched
+       Legends), `Table`, `Supplementary Table`, and `Supplementary Fig.`
        citation in Main Text until figures are regenerated (journals require all
        display items to be cited in Main Text, and Pass 4 blocks dropped refs),
        and preserve sequential first-appearance order for citations and display
        items whenever local verifiers or venue rules enforce it.
   2. **Same lossless & verifier guarantees:** Every relocated supporting
      analysis preserves its qualitative control/caveat in Main Text and must
-     pass `audit_numbers.py` (`0` unaccounted numbers). If a local verifier pins
-     relocated secondary numbers to the main draft, flag it in the plan and
-     (with user confirmation) re-bind those secondary anchors to the Supplement
-     rather than leaving Main Text crowded.
+     pass `audit_numbers.py --strict-conservation` (`0` unaccounted numbers). If
+     a local verifier pins relocated secondary numbers to the main draft, flag
+     it in the plan, snapshot `verify_*.py`, and (with user confirmation)
+     re-bind only those secondary anchors **after** Pass 4 Layer B approves the
+     prose diff—never weakening word caps, forbidden-token lists, or order locks.
 
 ## Hard Invariants
 
@@ -163,21 +180,22 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
 - **Parenthetical pile-up:** `≥ 4` content parentheticals in one sentence
   (Pre-Flight threshold, excluding standalone acronym definitions and pure
   Fig/Table/Note pointers), `≥ 3` stacked statistical parentheticals / nested
-  `[...]` beyond a first acronym/CI definition, or `> 1.50` content
-  parentheticals/sentence in a section.
+  `[...]` inspected during `FULL` mode beyond a first acronym/CI definition, or
+  `> 1.50` content parentheticals/sentence in a section.
 - **Stacked *P*-values:** `≥ 3` *P*-values or parallel replicate stats in one sentence.
 - **Overlong stat-heavy sentence:** `> 60` words due to embedded secondary
   numbers/cutoffs, or forcing two pauses when read aloud.
 - **Section numeric overload (advisory trigger for `focus` mode):** body prose
-  or a Results subsection (`≥ 5` sentences) averages **`> 4.5` inline numbers
-  per sentence** even when individual sentences stay `≤ 60w` and `≤ 2` *P*-values.
+  or any non-Abstract body section (`≥ 5` sentences) averages **`> 4.5` inline
+  numbers per sentence** even when individual sentences stay `≤ 60w` and `≤ 2` *P*-values.
 
 **Stopping rule:** In standard mode, stop once a paragraph has `≤ 2` content
 parentheticals and `≤ 2` *P*-values per sentence, `0` sentences `> 60w`, and
 only Rule-1 Keep numbers left. In `focus` mode, stop once each Results
-subsection anchors on 1–2 quantified core results (`~2.5–4.0` numbers/sentence,
-`≤ 1.0` content paren/sentence) with supporting analyses summarized in crisp
-qualitative sentences pointing to the Supplement.
+subsection anchors on its approved Core Headline Results (`~2.5–4.0`
+numbers/sentence for 1–3 panel subsections, or ~1–2 core numbers per retained
+Main panel in 4–6 panel subsections; `≤ 1.0` content paren/sentence) with
+supporting analyses summarized in crisp qualitative sentences pointing to the Supplement.
 
 ## Procedure
 
@@ -186,24 +204,30 @@ qualitative sentences pointing to the Supplement.
    `SI*.md`, `supplement*.md`, `extended_data*.md` (plus `FIGURE_SPEC.md` or
    figure legends). Run density triage, present the metrics + recommendation
    (`Standard` vs. `Focus`), and wait for the user's choice (unless already
-   specified upfront). If **`Focus` mode** is chosen, inspect all Results
-   subsections, Supplement, and Figure Legends, present the **per-section Focus
-   Plan** (what stays, what moves to Supplement, what promotes/restores from
-   Supplement, any cross-section swaps with rationale, and figure/Note/citation
-   impact), and wait for approval before editing. Save a baseline copy once
-   edits are approved if untracked or git is dirty.
+   specified upfront). If **`Focus` mode** is chosen, inspect `Abstract`,
+   `Discussion`, all `Results` subsections, Supplement(s), and Figure Legends,
+   present the **per-section Focus Plan** (what stays, what moves to Supplement,
+   what promotes/restores from Supplement, Abstract/Discussion rebalancing, any
+   cross-section swaps with rationale, and figure/Note/citation impact), and
+   wait for approval before editing. Save a `/tmp` baseline snapshot once edits
+   are approved.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
-   Results (and Abstract/Discussion only if bloated or included in the approved
-   Focus Plan), leaving figure legends and `:::figure` divs untouched (log
+   Results (and Abstract/Discussion if bloated or included in the approved Focus
+   Plan), leaving figure legends and `:::figure` divs untouched (log
    panel/figure moves as advisory items for a separate figure-regeneration step)
    and skipping tables/Methods unless explicitly asked. In Standard mode, edit
    only triggered paragraphs; in Focus mode, execute the approved per-section
    plan—never full-file `write_file`. Keep at most one Supplement pointer per
    de-densified paragraph and track lifted values by subsection.
-3. **Archive preserving sequential Note order.**
-   - *Section-mapped Supplement (`Supplementary Notes 1..N`):* Check which lifted
-     tokens already exist in Notes/Tables and append only missing values into the
-     **matching existing Note** (never cite an out-of-order Note `N+1` in §1).
+3. **Two-phase archival preserving sequential Note order.**
+   - *Dry-check first (avoids scanning 100+ KB Supplements manually):* run
+     `audit_numbers.py --show-all` against the untouched Supplement(s) to list
+     exact `unaccounted` tokens and `partial_count_drops` missing from existing
+     Tables/Notes.
+   - *Section-mapped Supplement (`Supplementary Notes 1..N`):* append missing
+     values—plus concise narrative context when relocating a whole supporting
+     analysis or refuted alternative in Focus mode—into the **matching existing
+     Note** (never cite an out-of-order Note `N+1` in §1).
    - *New/flat Supplement:* Create one structured `Supplementary Note` in Main
      Text order and update any TOC. Never renumber existing Notes/Tables or use
      meta-editing headings (`"during de-densification"`).
@@ -211,12 +235,13 @@ qualitative sentences pointing to the Supplement.
      no pointer when nothing relocated).
 4. **Run the numeric conservation audit (mandatory):**
    ```bash
-   python3 <scidedense_dir>/scripts/audit_numbers.py --show-all \
-     --old git:HEAD:path/to/draft.md --new path/to/draft.md \
-     --old-supp git:HEAD:path/to/SUPPLEMENTARY.md --supp path/to/SUPPLEMENTARY.md
+   python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --strict-conservation \
+     --old /tmp/baseline_draft.md --new path/to/draft.md \
+     --old-supp /tmp/baseline_supp.md --supp path/to/SUPPLEMENTARY.md
    ```
-   *(Use plain paths when not diffing git; omit `--old-supp` for a new Supplement;
-   repeat `--supp` / `--old-supp` for multiple files.)*
+   *(Or use `git:HEAD:...` only on a clean git tree; omit `--old-supp` for a
+   brand-new Supplement in `audit_numbers.py`, and use `--old-supp /dev/null`
+   in `check_integrity.py`; repeat `--supp` / `--old-supp` for multiple files.)*
 5. **Close gaps and check mutations.** Inspect `unaccounted`, `added_or_mutated`,
    and `partial_count_drops`. Higher-precision Supplement matches (`−0.0089` vs
    `−0.00891`) appear under `Archived in supp (higher)` and need no copy. Restore

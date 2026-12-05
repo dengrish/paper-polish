@@ -1716,6 +1716,167 @@ class TestCheckIntegrity(unittest.TestCase):
         self_ref = "## Methods\n\nSubscripts hf, CR1, HC3, 2way, boot and MC denote host-family cluster-robust (CR1) tests.\n"
         self.assertEqual(ci.check_acronyms(self_ref, self_ref)["used_before_defined"], [])
 
+    def test_v150_audit_blockers_majors_and_minors(self):
+        # A-B1: En-dash inside braced LaTeX exponents (`10^{–5}`) parses identically to `10^-5`
+        self.assertEqual(set(an.extract_numbers_with_context(r"P = 2 \times 10^{–5} and P < 10^{–85}").keys()), {"2e-5", "1e-85"})
+
+        # A-B4 & B-B5: `--strict-no-add` catches `NOT in supp` partial drops even with `--supp`;
+        # `--strict-conservation` exits 1 on unaccounted; `--show-all` prints `supp:` context on `added_or_mutated`
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_f, new_f, supp_f = td / "old.md", td / "new.md", td / "supp.md"
+            old_f.write_text("Cohort A had 19 clades and 103 sites.\n\nCohort B had 19 clades and 103 sites.\n")
+            new_f.write_text("Cohort A had 19 clades and 103 sites.\n")
+            supp_f.write_text("## Supplementary Note 1\n\nUnrelated text with 42 samples and 77.4% rate.\n")
+            r_strict = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(old_f), "--new", str(new_f), "--supp", str(supp_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_strict.returncode, 1)
+
+            new_drop = td / "new_drop.md"
+            new_drop.write_text("Cohort A had 19 clades; promoted 77.4% rate.\n")
+            r_cons = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--show-all", "--strict-conservation", "--old", str(old_f), "--new", str(new_drop), "--supp", str(supp_f)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_cons.returncode, 1)
+            self.assertIn("Unrelated text with 42 samples and 77.4% rate", r_cons.stdout)
+
+        # B-B1: Embedded Figure Legends must NOT mask dropped Main-Text Fig/Supp citations
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            od, nd, sf = td / "old.md", td / "new.md", td / "supp.md"
+            legend = "\n\n## Main Figure Legends\n\n**Fig. 1 | Overview.** Shows Fig. 1 and Supplementary Table 1.\n"
+            od.write_text("## Results\n\nPrimary finding (Fig. 1a; Supplementary Table 1)." + legend)
+            nd.write_text("## Results\n\nPrimary finding." + legend)
+            sf.write_text("## Supplementary Table 1\n\nData.\n")
+            r = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(od), "--new", str(nd), "--old-supp", str(sf), "--supp", str(sf)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            rep = json.loads(r.stdout)
+            self.assertEqual(rep["cross_references"]["dropped_figure_or_supp_refs"], ["Fig. 1", "Supplementary Table 1"])
+
+        # B-B2 & A-B2: Deleted Supplement heading triggers BLOCKER vs --old-supp; pre-existing supp defect stays in preexisting (not PASS)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            d_f, osf, nsf_del, nsf_pre = td / "d.md", td / "os.md", td / "ns_del.md", td / "ns_pre.md"
+            d_f.write_text("## Results\n\nSee Supplementary Note 1 and Supplementary Note 2.\n")
+            osf.write_text("## Supplementary Note 1\n\nBroken (paren.\n\n## Supplementary Note 2\n\nValid.\n")
+            nsf_del.write_text("## Supplementary Note 1\n\nBroken (paren.\n")
+            nsf_pre.write_text("## Supplementary Note 1\n\nBroken (paren.\n\n## Supplementary Note 2\n\nValid.\n")
+            r_del = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_f), "--new", str(d_f), "--old-supp", str(osf), "--supp", str(nsf_del)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_del.returncode, 1)
+            self.assertIn("Supplementary Note 2", " ".join(json.loads(r_del.stdout)["blockers"]))
+
+            r_pre = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_f), "--new", str(d_f), "--old-supp", str(osf), "--supp", str(nsf_pre)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_pre.returncode, 0)
+            rep_pre = json.loads(r_pre.stdout)
+            self.assertEqual(rep_pre["verdict"], "PASS_WITH_WARNINGS")
+            self.assertTrue(rep_pre["preexisting"])
+
+            # Brand-new Supplement audited with `--old-supp /dev/null` catches new broken table/markup as BLOCKER
+            new_bad_supp = td / "brand_new.md"
+            new_bad_supp.write_text("## Supplementary Note 1\n\n| A | B |\n|---|---|\n| 1 | 2\n| 3 | 4 | 5 |\n")
+            r_new = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_f), "--new", str(d_f), "--old-supp", "/dev/null", "--supp", str(new_bad_supp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_new.returncode, 1)
+            rep_new = json.loads(r_new.stdout)
+            self.assertEqual(len(rep_new["supp_integrity"]["new_malformed_tables"]), 2)
+
+        # A-B3: GFM table checker ignores `$$` math norms and `\\|`, catches missing trailing `|` and table-cell unbalanced markup
+        ok_tbl = "$$\n|a| + |b|\n|c|\n$$\n\n| A | B |\n|---|---|\n| foo\\\\| `100–150 kb`* |\n| ✓* | bar |\n"
+        self.assertEqual(ci._find_malformed_md_tables_with_fp(ok_tbl), [])
+        self.assertEqual(ci.check_supp_integrity("", ok_tbl)["markup_unbalanced"], [])
+        bad_cell = "| A | B |\n|---|---|\n| **unclosed bold | (unclosed paren |\n"
+        self.assertEqual(len(ci.check_supp_integrity("", bad_cell)["markup_unbalanced"]), 2)
+
+        # A-M1: Range-unit hardening (hyphenated IDs, sci-not ranges, signed ASCII, 3.4-fold-8.6-fold, age ranges, algebra)
+        self.assertEqual(set(an.extract_numbers_with_context("SARS-CoV-2–10%, IL-6–10%, code-15–20-fold").keys()), {"2", "10%", "6", "15", "20x"})
+        self.assertEqual(
+            set(an.extract_numbers_with_context("1.5e5–3.0%, 10⁻⁵–10⁻³%, 10³–10⁴-fold, 1.5e-3–2.5e-3mM").keys()),
+            {"1.5e5%", "3.0%", "1e-5%", "1e-3%", "1e3x", "1e4x", "1.5e-3mM", "2.5e-3mM"},
+        )
+        self.assertEqual(set(an.extract_numbers_with_context("(-10.0--2.5%) and (-10.0-2.5%) and 3.4-fold-8.6-fold").keys()), {"-10.0%", "-2.5%", "2.5%", "3.4x", "8.6x"})
+        self.assertEqual(set(an.extract_numbers_with_context("in their 20–30s; f(x) = 1-2x + 3; y = 10-3m").keys()), {"1", "2x", "3", "10", "3m"})
+        self.assertEqual(
+            set(an.extract_numbers_with_context("f(x) = 1-2x + 3").keys()),
+            set(an.extract_numbers_with_context("f(x) = 1 - 2x + 3").keys()),
+        )
+
+        # A-M2: Interval/citation parity (`[1–100]`, `[12-05-24]`, `[10–5]`, PI/CrI, Median 45 ms) & ref-link no phantom sentence
+        int_s = "Lay in [1–100], [12-05-24], [10–5], 95% PI [12, 18], 95% CrI [4, 9], Median 45 ms [32, 58], Median **45** [32, 58]."
+        self.assertEqual(ci.parse_citations(int_s), [])
+        for tok in ("1", "100", "12", "18", "4", "9", "45", "32", "58"):
+            self.assertIn(tok, an.extract_numbers_with_context(int_s))
+        ref_def_doc = "## Results\n\nSee [paper][9] for 12% gain.\n\n[9]: https://example.org/paper\n"
+        self.assertEqual(ci.compute_density(ref_def_doc)["body_sentences"], 1)
+        self.assertEqual(an.prose_metrics(ref_def_doc, body_only=True)["sentences"], 1)
+
+        # A-M3: Leading-dot decimals & HTML `<sub>`/`<sup>` in `_count_inline_numbers`
+        self.assertEqual(ci._count_inline_numbers("p < .05 and r = -.12"), 2)
+        self.assertEqual(ci._count_inline_numbers("10<sup>−5</sup> and 2 × 10<sup>-6</sup> and *R*<sup>2</sup> = 0.85"), 3)
+        self.assertEqual(ci._count_inline_numbers("Half-life *t*<sub>1/2</sub> = 0.183 (*P*<sub>2way</sub> < 10^–5, 1ST trial)."), 2)
+
+        # A-M4 & A-m2: Blockquoted legends, H4 display headings, `Tables S1, 2, and 3`, Intro overview range, `_XCOMMA_FOLLOW` `for`
+        tricky_ooo = (
+            "## Introduction\n\nOverview across Figs. 1–3 and Tables S1, 2, and 3.\n\n"
+            "> **Figure 2.** Blockquoted legend.\n\n"
+            "#### Table 2 | Inline H4 heading\n\n"
+            "| Fig. 2 | Details |\n|---|---|\n| x | y |\n\n"
+            "## Results\n\nFirst Fig. 1a, then Fig. 3a, finally Fig. 2a (Supplementary Tables 1, 2 for details).\n"
+        )
+        self.assertIn("Fig.", ci.find_out_of_order_xrefs(tricky_ooo))
+        bases_s = ci.extract_xref_bases("See Tables S1, 2, and 3 and Supplementary Tables 1, 2 for details.")
+        self.assertEqual(bases_s, {"Supplementary Table 1", "Supplementary Table 2", "Supplementary Table 3"})
+
+        # A-M5: `### Correspondence between ...` stays body prose; `Data and materials availability` & `Declaration of competing interest` excluded
+        h_doc = (
+            "## Results\n\n### Correspondence between codon usage and host envelope\n\nReal result held (10%).\n\n"
+            "## Data and materials availability\n\nDeposited.\n\n"
+            "## Declaration of competing interest\n\nNone.\n\n"
+            "## Materials and correspondence\n\nContact author.\n"
+        )
+        self.assertEqual(ci.compute_density(h_doc)["body_sentences"], 1)
+        self.assertEqual(an.prose_metrics(h_doc, body_only=True)["sentences"], 1)
+
+        # A-M6: Multi-file `--supp` isolates YAML frontmatter & reports per-file line numbers
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            s1, s2 = td / "s1.md", td / "s2.md"
+            s1.write_text("---\ndate: 2026-12-01\n---\n\nNote 1: 11.1%.\n")
+            s2.write_text("---\ndate: 2026-12-02\n---\n\nNote 2: 22.2%.\n\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n")
+            nums_m = an.extract_numbers_from_files([s1.read_text(), s2.read_text()])
+            self.assertEqual(set(nums_m.keys()), {"11.1%", "22.2%", "1", "2", "3"})
+            chk_m = ci.check_supp_integrity([], [("s1.md", s1.read_text()), ("s2.md", s2.read_text())])
+            self.assertEqual(chk_m["malformed_tables"][0]["file"], "s2.md")
+            self.assertEqual(chk_m["malformed_tables"][0]["line"], 9)
+
+        # A-m1 & B-m1: Bare URLs, `Gray et al.`, plural `defenceomes`, blockquoted legend acronym, non-list same-sentence UBD, body vs Methods em-dash
+        url_doc = "We analysed host defenceomes (https://github.com/lab/phage-defense-atlas) following Gray et al.[1] with grey bars.\n"
+        self.assertEqual(ci.check_hygiene(url_doc, url_doc)["mixed_uk_us_spelling"], [])
+        mix_def = "Host defenceomes differed from bacterial defenseomes.\n"
+        self.assertEqual(len(ci.check_hygiene(mix_def, mix_def)["mixed_uk_us_spelling"]), 1)
+        bq_acr = "> **Figure 1.** Overview of AUC.\n\nWe measured area under the curve (AUC) and observed high RBP diversity before defining receptor-binding protein (RBP) classes.\n"
+        ubd_names = {x["acronym"] for x in ci.check_acronyms(bq_acr, bq_acr)["used_before_defined"]}
+        self.assertNotIn("AUC", ubd_names)
+        self.assertIn("RBP", ubd_names)
+        meth_em = "## Results\n\nClean body prose.\n\n## Methods\n\nMethod step — details.\n"
+        hyg_em = ci.check_hygiene(meth_em, meth_em)
+        self.assertEqual(hyg_em["em_dashes_body_new"], 0)
+        self.assertEqual(hyg_em["em_dashes_new"], 1)
+        self.assertTrue(ci.preflight_recommendations(hyg_em, has_supp=True)["pass3_humanizer"].startswith("SURGICAL_OR_SKIP"))
+
 
 if __name__ == "__main__":
     unittest.main()

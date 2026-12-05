@@ -75,15 +75,18 @@ python3 skills/paper-polish/scripts/check_integrity.py \
   --supp SUPPLEMENTARY.md \
   --refs REFERENCES.md
 
-# Lossless numeric conservation & mutation audit (Main Text + Supplement)
+# Lossless numeric conservation & mutation audit (Main Text + Supplement; exits 1 on unaccounted drops)
 python3 skills/scidedense/scripts/audit_numbers.py \
+  --show-all \
+  --strict-conservation \
   --old git:HEAD:draft.md \
   --new draft.md \
   --old-supp git:HEAD:SUPPLEMENTARY.md \
   --supp SUPPLEMENTARY.md
 
-# Strict zero-drop / zero-mutation lock check (exits 1 on any drop, Main-Text count drop, sign flip, unit swap, or typo)
+# Strict zero-drop / zero-mutation lock check (exits 1 on any drop, unarchived count drop, sign flip, unit swap, or typo)
 python3 skills/scidedense/scripts/audit_numbers.py \
+  --show-all \
   --strict-no-add \
   --old pass1_draft.md \
   --new draft.md
@@ -105,10 +108,10 @@ Both scripts also support `--json` for programmatic consumption.
 - **`audit_numbers.py`**
   - **Density metrics:** Body vs. full-file word counts (excluding Methods, Figure Legends, Extended Data, Additional information, back-matter, and References), parenthetical counts, and `>60`-word body sentences (preserving bracketed numeric intervals like `[0, 1]` and `CI [12, 18]`).
   - **Exact numeric conservation:** Tracks Main Text and Supplement numbers with exact `Decimal` keys, normalizing scientific notation (`10⁻⁸⁵` == `10^{-85}` == `1e-85`, `0.0054` == `5.4 × 10⁻³`), SI/magnitude unit suffixes, range-left unit propagation (`3.4–8.6-fold`, `13.6–37.5%`), range dashes, and leading-dot decimals while preserving sign and unit class (`+0.115` ≠ `-0.115`, `5.2%` ≠ `5.2×`, `302k` ≠ `302`) and ignoring YAML frontmatter, comments, code fences, URLs, citations, panel labels, and symbol superscripts (`R²`, `χ²`).
-  - **Rounding & multiset checks:** Matches higher-precision Supplement values (`-0.0089` ↔ `-0.00891` with matching sign, unit, and ≥2 sig figs), flags repeated-numeral count drops against `--old-supp`, and exits `1` under `--strict-no-add` on any drop, count drop (without `--supp`), or mutation.
+  - **Rounding & multiset checks:** Matches higher-precision Supplement values (`-0.0089` ↔ `-0.00891` with matching sign, unit, and ≥2 sig figs), prints Supplement context snippets for promoted/added numbers (`--show-all`), flags repeated-numeral count drops against `--old-supp`, exits `1` under `--strict-conservation` on any unaccounted drop, and exits `1` under `--strict-no-add` on any drop, unarchived count drop (`NOT in supp`), or mutation.
 - **`check_integrity.py`**
-  - **Pre-flight triage (`--preflight`):** Measures body density (including inline numbers/sentence—excluding semver strings and ordinals—and crowded subsections `> 4.5` numbers/sentence), stacked *P*-values, and prose hygiene to recommend `FULL`, `TARGETED`/`SURGICAL`, or `SKIP` per pass (plus an advisory `focus` mode prompt when sections are numerically overloaded despite short sentences), listing dense trigger line numbers (`--show-all`).
-  - **Hard `BLOCKER`s (exit `1`, strictly new mechanical regressions vs. baseline):** Dropped citations, new unresolved citations vs. `--refs`, dropped Figure/Table/Supplementary cross-references, newly missing Supplement targets vs. `--supp`, newly unbalanced Markdown/math delimiters (`()`, `[]`, backticks, `**`, `*`, `$$`) in draft or modified `--supp` (when `--old-supp` is passed), and newly malformed Markdown table rows in `--supp`. Pre-existing baseline defects are separated under `PRE-EXISTING BASELINE ISSUES`.
+  - **Pre-flight triage (`--preflight`):** Measures body density (including inline numbers/sentence—excluding semver strings, ordinals, and HTML symbol subscripts/superscripts—and crowded subsections `> 4.5` numbers/sentence), stacked *P*-values, and prose hygiene (body vs. non-body em-dashes) to recommend `FULL`, `TARGETED`/`SURGICAL`, or `SKIP` per pass (plus an advisory `focus` mode prompt when sections are numerically overloaded despite short sentences), listing dense trigger line numbers (`--show-all`).
+  - **Hard `BLOCKER`s (exit `1`, strictly new mechanical regressions vs. baseline):** Dropped citations, new unresolved citations vs. `--refs`, dropped narrative or full-file Figure/Table/Supplementary cross-references (not masked by embedded Figure Legends), newly missing Supplement targets vs. `--old-supp`, newly unbalanced Markdown/math delimiters (`()`, `[]`, backticks, `**`, `*`, `$$`) in draft or modified `--supp` (including Markdown table cells, when `--old-supp` is passed; pass `--old-supp /dev/null` for brand-new Supplements), and newly malformed GFM Markdown tables in `--supp` (when `--old-supp` is passed). Pre-existing baseline defects are separated under `PRE-EXISTING BASELINE ISSUES`.
   - **Advisory `WARNING`s (exit `0`, adjudicated semantically by Pass-4 Layer B):** Possible lost or used-before-defined acronyms, out-of-order first-appearance citations and display items (`Fig.`, `Extended Data Fig.`, `Supplementary Table`, `Supplementary Note`), uncited `REFERENCES.md` entries, prose em-dashes, `>60`-word body sentences, mixed UK/US spelling pairs, and regex-flagged AI tells.
 
 ## Running Tests
