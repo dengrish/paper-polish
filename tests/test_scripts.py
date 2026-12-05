@@ -1385,12 +1385,12 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(len(d_ci["dense_trigger_sentences"]), 1)
         self.assertEqual(d_ci["dense_trigger_sentences"][0]["parens"], 4)
 
-        # 2. Hyphenated `-fold` and distributed `11.9- and 10.1-fold` normalize to `x` unit,
+        # 2. Hyphenated `-fold`, distributed `11.9- and 10.1-fold`, and ranged `6.4–6.5-fold` normalize to `x` unit,
         #    while spaced `10 fold-dark` remains scalar `10`.
         fold_s = "Shifts fell 11.9- and 10.1-fold (6.4–6.5-fold, 10³-fold) across 10 fold-dark rods."
         self.assertEqual(
             set(an.extract_numbers_with_context(fold_s).keys()),
-            {"11.9x", "10.1x", "6.4", "6.5x", "1e3x", "10"},
+            {"11.9x", "10.1x", "6.4x", "6.5x", "1e3x", "10"},
         )
         self.assertEqual(an.relaxed_key("11.9-fold"), an.relaxed_key("11.9×"))
         self.assertEqual(an.relaxed_key("6.5-fold"), an.relaxed_key("6.5×"))
@@ -1631,6 +1631,90 @@ class TestCheckIntegrity(unittest.TestCase):
             self.assertEqual(r_cut_txt.returncode, 0)
             self.assertIn("[from old supp]", r_cut_txt.stdout)
             self.assertIn("[from old supp (higher: 68.42%)]", r_cut_txt.stdout)
+
+    def test_v140_backmatter_range_units_intervals_display_order_and_supp_tables(self):
+        # 1. Nature/Science/Cell back-matter headings excluded with exact cross-script parity
+        bm_doc = (
+            "## Results\n\n"
+            "Primary cohort rose 12.5% (*P* = 0.01).\n\n"
+            "## Additional information\n\n"
+            "Responsible research statement spanning over sixty words should never leak into body prose.\n\n"
+            "## Peer review information\n\nPeer review note.\n\n"
+            "## Publisher's note\n\nSpringer Nature remains neutral.\n\n"
+            "## Inclusion and ethics\n\nEthics details.\n\n"
+            "## Conflicts of interest\n\nNone.\n\n"
+            "## Data, materials, and software availability\n\nZenodo DOI.\n\n"
+            "## Tables\n\nTable footnotes.\n"
+        )
+        d_ci = ci.compute_density(bm_doc)
+        d_an = an.prose_metrics(bm_doc, body_only=True)
+        self.assertEqual(d_ci["body_sentences"], 1)
+        self.assertEqual(d_ci["body_words"], d_an["words"])
+        self.assertEqual(d_ci["body_sentences"], d_an["sentences"])
+
+        # 2. Bracketed numeric intervals preserved during split_sentences; semver & ordinals excluded from inline count
+        interval_s = "Range was [0, 1] and CI [12, 18] in [2020–2024] [1,2]. Median 45 [32, 58] held across *S.* Typhimurium."
+        self.assertEqual(ci.split_sentences(interval_s), an.split_sentences(interval_s))
+        s0, s1 = ci.split_sentences(interval_s)
+        self.assertIn("[0, 1]", s0)
+        self.assertIn("[12, 18]", s0)
+        self.assertIn("[2020–2024]", s0)
+        self.assertNotIn("[1,2]", s0)
+        self.assertIn("[32, 58]", s1)
+        self.assertEqual(ci._count_inline_numbers(s0), 6)
+        self.assertEqual(ci._count_inline_numbers(s1), 3)
+        self.assertEqual(
+            ci._count_inline_numbers("Tool 3.0.0 and v1.2.5 at the 95th and 1,000th percentile (1st, 2nd, 3rd; CI [12, 18], [0,100])."),
+            4,
+        )
+
+        # 3. Range-left unit propagation (`-fold`, `%`, `×`, attached SI units) without corrupting sci-not/grids/identifiers
+        self.assertEqual(
+            set(an.extract_numbers_with_context("0.34–0.49-fold, 13.6–37.5%, −10.0–−2.5%, 10–20×, 200-350kb, 10–20µm").keys()),
+            {"0.34x", "0.49x", "13.6%", "37.5%", "-10.0%", "-2.5%", "10x", "20x", "200kb", "350kb", "10µm", "20µm"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("P = 1–2×10⁻⁵, 3×3 grid, 10–20×30, E1-600M, SARS-CoV-2-10%").keys()),
+            {"1", "2e-5", "3", "10", "20", "30", "600M", "2", "10%"},
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            p1, p2 = td / "p1.md", td / "p2.md"
+            p1.write_text("## Results\n\nEnriched from 53.7% to 87.8% (3.4-fold to 8.6-fold).\n")
+            p2.write_text("## Results\n\nEnriched across 53.7–87.8% (3.4–8.6-fold).\n")
+            r_fmt = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(p1), "--new", str(p2)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_fmt.returncode, 0, r_fmt.stdout + r_fmt.stderr)
+
+        # 4. Display-item first-appearance ordering warning & --old-supp markup/table BLOCKERs
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            od, nd = td / "old.md", td / "new.md"
+            osupp, nsupp = td / "old_supp.md", td / "new_supp.md"
+            od.write_text("## Results\n\nFirst (Fig. 1a; Supplementary Note 1). Second (Fig. 2a; Supplementary Note 2).\n")
+            nd.write_text("## Results\n\nFirst (Fig. 2a; Supplementary Note 2). Second (Fig. 1a; Supplementary Note 1).\n")
+            osupp.write_text("## Supplementary Note 1\n\nClean.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n## Supplementary Note 2\n\nClean.\n")
+            nsupp.write_text("## Supplementary Note 1\n\nBroken (paren.\n\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n\n## Supplementary Note 2\n\nClean.\n")
+            r_int = subprocess.run(
+                [
+                    sys.executable, str(INTEG_SCRIPT), "--json",
+                    "--old", str(od), "--new", str(nd),
+                    "--old-supp", str(osupp), "--supp", str(nsupp),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_int.returncode, 1)
+            rep = json.loads(r_int.stdout)
+            self.assertTrue(any("Out-of-order display-item" in w for w in rep["warnings"]))
+            self.assertTrue(any("unbalanced" in b.lower() and "--supp" in b for b in rep["blockers"]))
+            self.assertTrue(any("malformed Markdown table" in b for b in rep["blockers"]))
+
+        # 5. Hyphenated proper-noun UK/US exemption (`Anti-Defense`) & same-sentence self-referencing acronym window
+        self.assertEqual(ci.check_hygiene("Anti-Defense islands and host defence.\n", "Anti-Defense islands and host defence.\n")["mixed_uk_us_spelling"], [])
+        self_ref = "## Methods\n\nSubscripts hf, CR1, HC3, 2way, boot and MC denote host-family cluster-robust (CR1) tests.\n"
+        self.assertEqual(ci.check_acronyms(self_ref, self_ref)["used_before_defined"], [])
 
 
 if __name__ == "__main__":

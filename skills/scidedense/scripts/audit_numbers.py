@@ -100,20 +100,29 @@ NON_BODY_HEADING_RE = re.compile(
     r"(?:"
     r"(?:online\s+|star\s*[★*]?\s*|materials\s+and\s+|experimental\s+)?methods\b"
     r"|(?:main\s+)?figure\s+legends?\b"
+    r"|(?:main\s+)?tables?$"
     r"|extended\s+data\b"
     r"|supporting\s+information\b"
     r"|supplementary\s+(?:information|materials?)\b"
+    r"|additional\s+information\b"
+    r"|peer\s+review\s+information\b"
+    r"|publisher['’]?s?\s+note\b"
+    r"|reprints\s+and\s+permissions\b"
+    r"|open\s+access\b"
+    r"|correspondence\b"
     r"|references\b|bibliography\b"
     r"|acknowledg(?:e?ments?)?\b"
     r"|author\s+contributions?\b"
     r"|competing\s+(?:financial\s+)?interests?\b"
+    r"|conflicts?\s+of\s+interest\b"
     r"|declaration\s+of\s+interests?\b"
-    r"|data\s+(?:and\s+code\s+)?availability\b"
+    r"|availability\s+of\s+data\b"
+    r"|data(?:,?\s+materials?)?,?\s+(?:and\s+(?:code|software)\s+)?availability\b"
     r"|code\s+availability\b"
     r"|resource\s+availability\b"
     r"|reporting\s+summary\b"
     r"|funding\b"
-    r"|ethics(?:\s+(?:statement|declarations?))?\b"
+    r"|(?:inclusion\s+and\s+)?ethics(?:\s+(?:statement|declarations?))?\b"
     r")",
     re.IGNORECASE,
 )
@@ -278,6 +287,33 @@ def _mask_panel_xrefs(text: str) -> str:
     return _PANEL_XREF_SINGULAR_RE.sub(_repl, t)
 
 
+_UNSIGNED_NUM = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+_SIGNED_NUM = rf"(?:[-+])?{_UNSIGNED_NUM}"
+_RANGE_FOLD_ENDASH_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.])({_SIGNED_NUM})\s*–\s*({_SIGNED_NUM})-fold(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+_RANGE_FOLD_HYPHEN_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.-])({_UNSIGNED_NUM})-({_UNSIGNED_NUM})-fold(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+_RANGE_UNIT_ENDASH_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.])({_SIGNED_NUM})\s*–\s*({_SIGNED_NUM})({_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
+)
+_RANGE_UNIT_HYPHEN_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.-])({_UNSIGNED_NUM})-({_UNSIGNED_NUM})({_UNIT_ALT})(?!(?:\s*10\^|\d|[A-Za-z0-9_µ]|\.\d))"
+)
+
+
+def _propagate_range_units(text: str) -> str:
+    """Propagate shared trailing `-fold` or attached units (`%`, `×`, `kb`, `µm`) across range dashes (`3.4–8.6-fold`, `13.6–37.5%`)."""
+    t = _RANGE_FOLD_ENDASH_RE.sub(r"\1× \2×", text)
+    t = _RANGE_FOLD_HYPHEN_RE.sub(r"\1× \2×", t)
+    t = _RANGE_UNIT_ENDASH_RE.sub(r"\1\3 \2\3", t)
+    t = _RANGE_UNIT_HYPHEN_RE.sub(r"\1\3 \2\3", t)
+    return t
+
+
 def preprocess_for_numbers(text: str) -> str:
     """Strip YAML frontmatter, HTML comments, ## References, code fences, URLs, citations, panel IDs, and symbol-superscripts."""
     t = strip_yaml_and_comments(text)
@@ -291,10 +327,14 @@ def preprocess_for_numbers(text: str) -> str:
     t = LATEX_TIMES_RE.sub("×", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
-    # Normalize Unicode minus & Greek micro BEFORE LaTeX exponent matching so `10^{−5}` parses cleanly
-    t = _normalize_dashes_for_numbers(t)
+    # Normalize Unicode minus, Greek micro, and base-10 exponents BEFORE range-unit propagation
+    # so `10^{−5}` and `−10.0–−2.5%` parse cleanly while preserving `1–2×10^-5`
+    t = t.translate(MINUS_TRANS)
+    t = re.sub(r"(?<=[eE])–(?=\d)", "-", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
+    t = _propagate_range_units(t)
+    t = _normalize_dashes_for_numbers(t)
     # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold`) to fold-change unit `×`
     # while leaving spaced `10 fold-dark` untouched.
     t = re.sub(
@@ -593,7 +633,7 @@ def count_words(s: str) -> int:
 
 
 def split_sentences(text: str) -> list[str]:
-    clean = CITATION_BRACKET_RE.sub("", text)
+    clean = _strip_citations_preserving_intervals(text)
     sent_text = re.sub(
         r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|spp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
@@ -760,7 +800,7 @@ def prose_metrics(text: str, body_only: bool = False) -> dict:
     content_parens = 0
     sent_lens: list[int] = []
     for para in paras:
-        clean_p = CITATION_BRACKET_RE.sub("", strip_urls_and_links(para))
+        clean_p = _strip_citations_preserving_intervals(strip_urls_and_links(para))
         for s in split_sentences(clean_p):
             w = count_words(s)
             all_p = re.findall(r"\(([^)]*)\)", s)

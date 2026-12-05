@@ -58,8 +58,10 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        (e.g. after additional analyses, external replication, or orthogonal
        validation). Promoted values appear in `added_or_mutated` tagged
        `[in supp]`, `[from old supp]`, or `(higher: ...)` and must match the
-       Supplement. Flag any **Abstract / Discussion** sentence whose headline
-       emphasis should be updated to match promoted or demoted results.
+       Supplement. Flag any **Abstract / Discussion** sentence (plus any
+       downstream sync notes for companion `COVER_LETTER.md` / `FIGURE_SPEC.md`,
+       without editing those files silently) whose headline emphasis should be
+       updated to match promoted or demoted results.
      - **Propose moving or swapping across Results subsections (if warranted +
        why):** flag when a result fits another subsection's narrative or Main
        Figure better, or when swapping a secondary analysis in a crowded
@@ -81,7 +83,9 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        panel is a candidate to promote into a Main Figure). Keep every existing
        `Figure`, `Table`, `Supplementary Table`, and `Supplementary Fig.`
        citation in Main Text until figures are regenerated (journals require all
-       display items to be cited in Main Text, and Pass 4 blocks dropped refs).
+       display items to be cited in Main Text, and Pass 4 blocks dropped refs),
+       and preserve sequential first-appearance order for citations and display
+       items whenever local verifiers or venue rules enforce it.
   2. **Same lossless & verifier guarantees:** Every relocated supporting
      analysis preserves its qualitative control/caveat in Main Text and must
      pass `audit_numbers.py` (`0` unaccounted numbers). If a local verifier pins

@@ -97,20 +97,29 @@ NON_BODY_HEADING_RE = re.compile(
     r"(?:"
     r"(?:online\s+|star\s*[★*]?\s*|materials\s+and\s+|experimental\s+)?methods\b"
     r"|(?:main\s+)?figure\s+legends?\b"
+    r"|(?:main\s+)?tables?$"
     r"|extended\s+data\b"
     r"|supporting\s+information\b"
     r"|supplementary\s+(?:information|materials?)\b"
+    r"|additional\s+information\b"
+    r"|peer\s+review\s+information\b"
+    r"|publisher['’]?s?\s+note\b"
+    r"|reprints\s+and\s+permissions\b"
+    r"|open\s+access\b"
+    r"|correspondence\b"
     r"|references\b|bibliography\b"
     r"|acknowledg(?:e?ments?)?\b"
     r"|author\s+contributions?\b"
     r"|competing\s+(?:financial\s+)?interests?\b"
+    r"|conflicts?\s+of\s+interest\b"
     r"|declaration\s+of\s+interests?\b"
-    r"|data\s+(?:and\s+code\s+)?availability\b"
+    r"|availability\s+of\s+data\b"
+    r"|data(?:,?\s+materials?)?,?\s+(?:and\s+(?:code|software)\s+)?availability\b"
     r"|code\s+availability\b"
     r"|resource\s+availability\b"
     r"|reporting\s+summary\b"
     r"|funding\b"
-    r"|ethics(?:\s+(?:statement|declarations?))?\b"
+    r"|(?:inclusion\s+and\s+)?ethics(?:\s+(?:statement|declarations?))?\b"
     r")",
     re.IGNORECASE,
 )
@@ -118,12 +127,12 @@ REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibl
 
 # UK vs US spelling families (grouped by stem so cross-inflection mixes like `tumour` + `tumors` are caught)
 UK_US_FAMILIES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
-    (("defence", "defences"), ("defense", "defenses")),
+    (("defence", "defences", "defenceome"), ("defense", "defenses", "defenseome")),
     (("analyse", "analysed", "analysing"), ("analyze", "analyzed", "analyzing")),
     (("catalogue", "catalogues"), ("catalog", "catalogs")),
     (("favour", "favoured", "favouring"), ("favor", "favored", "favoring")),
     (("behaviour", "behaviours"), ("behavior", "behaviors")),
-    (("modelling", "modelled"), ("modeling", "modeled")),
+    (("modelling", "modelled", "remodelling", "remodelled"), ("modeling", "modeled", "remodeling", "remodeled")),
     (("labelled", "unlabelled", "labelling"), ("labeled", "unlabeled", "labeling")),
     (("centre", "centred", "centring"), ("center", "centered", "centering")),
     (("colour", "colours"), ("color", "colors")),
@@ -143,6 +152,9 @@ UK_US_FAMILIES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
     (("artefact", "artefacts"), ("artifact", "artifacts")),
     (("titre", "titres"), ("titer", "titers")),
     (("fibre", "fibres"), ("fiber", "fibers")),
+    (("harbour", "harbours", "harboured", "harbouring"), ("harbor", "harbors", "harbored", "harboring")),
+    (("grey",), ("gray",)),
+    (("catalyse", "catalysed", "catalysing"), ("catalyze", "catalyzed", "catalyzing")),
     (("localise", "localised"), ("localize", "localized")),
     (("recognise", "recognised"), ("recognize", "recognized")),
     (("minimise", "minimised"), ("minimize", "minimized")),
@@ -382,8 +394,36 @@ def count_words(s: str) -> int:
     return sum(1 for tok in plain.split() if _HAS_WORD_CHAR_RE.search(tok))
 
 
+def _strip_citations_preserving_intervals(text: str) -> str:
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[2020–2024]`, `CI: [12, 18]`, `Median 45 [32, 58]`, or padded `[ 1 ]`."""
+    def repl(m: re.Match) -> str:
+        grp = m.group(1)
+        if not grp or grp[0].isspace() or grp[-1].isspace():
+            return m.group(0)
+        nums = [int(x) for x in re.findall(r"\d+", grp)]
+        if any(x == 0 or x > 500 for x in nums):
+            return m.group(0)
+        before = text[max(0, m.start() - 40):m.start()]
+        if "," in grp or "–" in grp or "-" in grp:
+            if re.search(r"\b(?:CI|CIs|IQR|interval|range)\s*[:=,]?\s*$", before, re.IGNORECASE):
+                return m.group(0)
+            if len(nums) == 2 and nums[0] < nums[1]:
+                m_prev = re.search(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)(%?)\s+$", before)
+                if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
+                    pre_num = before[:m_prev.start()]
+                    if (
+                        m_prev.group(2) == "%"
+                        or "." in m_prev.group(1)
+                        or m_prev.group(1).startswith("-")
+                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs)\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                    ):
+                        return m.group(0)
+        return ""
+    return CITE_GROUP_RE.sub(repl, text)
+
+
 def split_sentences(line: str) -> list[str]:
-    clean = CITE_GROUP_RE.sub("", line)
+    clean = _strip_citations_preserving_intervals(line)
     sent_text = re.sub(
         r"\b(Fig|Figs|Supplementary|Supp|Extended|vs|Dr|Prof|No|Eq|Ref|Refs|ref|refs|Tab|Sec|vol|sp|spp|subsp|var|cf|ca|approx|min|max|p|pp|ed|eds|St)\.",
         r"\1<DOT>",
@@ -443,11 +483,11 @@ def is_structural_paren(inner: str) -> bool:
 
 _INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[−\-+]?\d+\}?")
 _INLINE_NUM_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:"
+    r"(?<![A-Za-z0-9_.])(?:"
     r"10(?:\^\{?[−\-+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
-    r"|\d+(?:,\d{3})*(?:\.\d+)?"
+    r"|(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?"
     r"(?:(?:\s*(?:[×xX]|\\times)\s*10(?:\^\{?[−\-+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+))|[eE][−\-+]?\d+)?"
-    r")"
+    r")(?!(?:\d|\.\d|(?:st|nd|rd|th)\b|,\d{3}(?:,\d{3})*(?:st|nd|rd|th)\b))"
 )
 _INLINE_XREF_RE = re.compile(_STRUCTURAL_XREF_PART, re.IGNORECASE)
 _DISPLAY_HEADING_RE = re.compile(
@@ -712,17 +752,16 @@ def canonical_xref_prefix(prefix: str) -> str:
     return "Fig."
 
 
-def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
-    def norm_label(pref: str, s_flag: str, num: int) -> str:
-        # Canonicalize `Table S1`, `Supplementary Table S1`, and `Supplementary Table 1` identically
-        # (and likewise `Fig. S1` == `Supplementary Fig. S1` == `Supplementary Fig. 1`).
+def _expand_xref_spec_ordered(prefix: str, nums_spec: str) -> list[tuple[str, int]]:
+    def norm_pair(pref: str, s_flag: str, num: int) -> tuple[str, int]:
         if s_flag:
             if pref == "Table":
                 pref = "Supplementary Table"
             elif pref == "Fig.":
                 pref = "Supplementary Fig."
-        return f"{pref} {num}"
+        return pref, num
 
+    items: list[tuple[str, int]] = []
     for part in re.split(r"\s*(?:,\s*and\b|,|\band\b)\s*", nums_spec):
         part = part.strip()
         if not part:
@@ -737,14 +776,135 @@ def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
                 if 0 < a <= b:
                     if (b - a) <= 50:
                         for k in range(a, b + 1):
-                            bases.add(norm_label(prefix, s_flag, k))
+                            items.append(norm_pair(prefix, s_flag, k))
                     else:
-                        bases.add(norm_label(prefix, s_flag, a))
-                        bases.add(norm_label(prefix, s_flag, b))
+                        items.append(norm_pair(prefix, s_flag, a))
+                        items.append(norm_pair(prefix, s_flag, b))
                     continue
         num_m = re.match(r"^(S?)(\d+)", part)
         if num_m:
-            bases.add(norm_label(prefix, num_m.group(1), int(num_m.group(2))))
+            items.append(norm_pair(prefix, num_m.group(1), int(num_m.group(2))))
+    return items
+
+
+def _add_xref_spec(bases: set[str], prefix: str, nums_spec: str) -> None:
+    for pref, num in _expand_xref_spec_ordered(prefix, nums_spec):
+        bases.add(f"{pref} {num}")
+
+
+_POST_METHODS_NON_NARRATIVE_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+)?"
+    r"(?:"
+    r"(?:main\s+)?figure\s+legends?\b"
+    r"|(?:main\s+)?tables?$"
+    r"|extended\s+data\b"
+    r"|supporting\s+information\b"
+    r"|supplementary\s+(?:information|materials?)\b"
+    r"|additional\s+information\b"
+    r"|peer\s+review\s+information\b"
+    r"|publisher['’]?s?\s+note\b"
+    r"|reprints\s+and\s+permissions\b"
+    r"|open\s+access\b"
+    r"|correspondence\b"
+    r"|references\b|bibliography\b"
+    r"|acknowledg(?:e?ments?)?\b"
+    r"|author\s+contributions?\b"
+    r"|competing\s+(?:financial\s+)?interests?\b"
+    r"|conflicts?\s+of\s+interest\b"
+    r"|declaration\s+of\s+interests?\b"
+    r"|availability\s+of\s+data\b"
+    r"|data(?:,?\s+materials?)?,?\s+(?:and\s+(?:code|software)\s+)?availability\b"
+    r"|code\s+availability\b"
+    r"|resource\s+availability\b"
+    r"|reporting\s+summary\b"
+    r"|funding\b"
+    r"|(?:inclusion\s+and\s+)?ethics(?:\s+(?:statement|declarations?))?\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _strip_legends_and_backmatter(text: str) -> str:
+    """Keep narrative prose + Methods while masking Figure Legends, back-matter, fenced figure divs, and inline legends."""
+    clean = strip_yaml_frontmatter(text)
+    out: list[str] = []
+    skip_level: int | None = None
+    fence_char: str | None = None
+    in_fenced_div = False
+    in_inline_non_body = False
+    for ln in clean.splitlines(keepends=True):
+        s = ln.strip()
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence or fence_char is not None:
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        if not in_fenced_div and FENCED_DIV_OPEN_RE.match(s):
+            in_fenced_div = True
+            in_inline_non_body = False
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        if in_fenced_div:
+            if FENCED_DIV_CLOSE_RE.match(s):
+                in_fenced_div = False
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
+        if m:
+            in_inline_non_body = False
+            lvl = len(m.group(1))
+            sec = _clean_heading_text(m.group(2))
+            if skip_level is not None and lvl <= skip_level:
+                skip_level = None
+            if skip_level is None and ((lvl >= 2 and _POST_METHODS_NON_NARRATIVE_RE.match(sec)) or (lvl == 1 and REFERENCES_HEADING_RE.match(sec))):
+                skip_level = lvl
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        if skip_level is not None:
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        if not s:
+            in_inline_non_body = False
+            out.append(ln)
+            continue
+        if INLINE_NON_BODY_PARA_RE.match(s):
+            in_inline_non_body = True
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        if in_inline_non_body:
+            out.append("\n" if ln.endswith("\n") else "")
+            continue
+        out.append(ln)
+    return "".join(out)
+
+
+def extract_ordered_xrefs(text: str) -> dict[str, list[int]]:
+    """Extract ordered display-item numbers per prefix across narrative prose + Methods (excluding legends/back-matter)."""
+    clean = INLINE_CODE_RE.sub(" ", MD_LINK_TEXT_RE.sub(r"\1", _strip_legends_and_backmatter(text)))
+    matches: list[tuple[int, str, str]] = []
+    occupied: list[tuple[int, int]] = []
+    for m in XREF_PLURAL_RE.finditer(clean):
+        occupied.append((m.start(), m.end()))
+        matches.append((m.start(), canonical_xref_prefix(m.group(1)), m.group(2)))
+    for m in XREF_SINGULAR_RE.finditer(clean):
+        if any(s <= m.start() < e for s, e in occupied):
+            continue
+        matches.append((m.start(), canonical_xref_prefix(m.group(1)), m.group(2)))
+    matches.sort(key=lambda x: x[0])
+    by_prefix: dict[str, list[int]] = {}
+    for _, pref, spec in matches:
+        for norm_pref, num in _expand_xref_spec_ordered(pref, spec):
+            by_prefix.setdefault(norm_pref, []).append(num)
+    return by_prefix
+
+
+def find_out_of_order_xrefs(text: str) -> dict[str, list[dict]]:
+    ordered = extract_ordered_xrefs(text)
+    out: dict[str, list[dict]] = {}
+    for pref, nums in sorted(ordered.items()):
+        ooo = first_appearance_out_of_order(nums)
+        if ooo:
+            out[pref] = ooo
+    return out
 
 
 def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
@@ -801,6 +961,8 @@ def check_xrefs(old_text: str, new_text: str, supp_text: str) -> dict:
     dropped_bases = sorted(old_bases - new_bases)
     old_missing = find_missing_supp_targets(old_bases, supp_text)
     new_missing = find_missing_supp_targets(new_bases, supp_text)
+    old_ooo_xrefs = find_out_of_order_xrefs(old_text)
+    new_ooo_xrefs = find_out_of_order_xrefs(new_text)
 
     return {
         "old_refs": len(old_bases),
@@ -808,6 +970,8 @@ def check_xrefs(old_text: str, new_text: str, supp_text: str) -> dict:
         "dropped_figure_or_supp_refs": dropped_bases,
         "old_missing_supp_targets": old_missing,
         "missing_supp_targets": new_missing,
+        "old_out_of_order_xrefs": old_ooo_xrefs,
+        "out_of_order_xrefs": new_ooo_xrefs,
     }
 
 
@@ -965,9 +1129,10 @@ def find_used_before_defined(text: str, defs: dict[str, int]) -> list[dict]:
                     continue
             if m.start() + 5 < def_pos:
                 # Ignore self-referencing expansion phrases immediately preceding `(ACR)`, e.g.
-                # `the WASP2 allele-specific pipeline (WASP2)` (allowing single `\n` line wraps, no clause/blank-line break)
+                # `the WASP2 allele-specific pipeline (WASP2)` or `Subscripts hf, CR1, ... denote cluster-robust (CR1)`
+                # (allowing single `\n` line wraps, no sentence/clause/blank-line break)
                 between = clean[m.end():def_pos]
-                if (def_pos - m.start()) <= 60 and not re.search(r"[.!?;:]|\n[ \t]*\n", between):
+                if (def_pos - m.start()) <= 90 and not re.search(r"[.!?;:]|\n[ \t]*\n", between):
                     continue
                 first_line = clean[:m.start()].count("\n") + 1
                 def_line = clean[:def_pos].count("\n") + 1
@@ -1138,8 +1303,60 @@ def find_unbalanced_markup(text: str) -> list[dict]:
     return [item for item, _ in _find_unbalanced_markup_with_fp(text)]
 
 
+def _find_malformed_md_tables_with_fp(text: str) -> list[tuple[dict, tuple[str, str]]]:
+    """Check contiguous Markdown pipe tables outside code fences for column-count mismatches."""
+    issues: list[tuple[dict, tuple[str, str]]] = []
+    clean = strip_yaml_frontmatter(text)
+    fence_char: str | None = None
+    in_tbl = False
+    exp_cols: int | None = None
+    for idx, ln in enumerate(clean.splitlines(), 1):
+        s = ln.strip()
+        is_fence, fence_char = _fence_toggle(s, fence_char)
+        if is_fence or fence_char is not None:
+            in_tbl, exp_cols = False, None
+            continue
+        if s.startswith("|") and s.endswith("|"):
+            cols = len(re.findall(r"(?<!\\)\|", s)) - 1
+            if not in_tbl:
+                in_tbl, exp_cols = True, cols
+            elif cols != exp_cols:
+                msg = f"malformed_md_table ({cols} cols vs {exp_cols})"
+                issues.append(({"line": idx, "issue": msg}, (msg, s[:60])))
+        else:
+            in_tbl, exp_cols = False, None
+    return issues
+
+
+def check_supp_integrity(old_supp_text: str | None, supp_text: str) -> dict:
+    """Audit companion supplementary file(s) for unbalanced markup and malformed Markdown tables."""
+    if not supp_text:
+        return {
+            "markup_unbalanced": [],
+            "new_markup_unbalanced": [],
+            "malformed_tables": [],
+            "new_malformed_tables": [],
+        }
+    new_unbal_pairs = _find_unbalanced_markup_with_fp(supp_text)
+    new_tbl_pairs = _find_malformed_md_tables_with_fp(supp_text)
+    if old_supp_text is not None:
+        old_unbal_fps = {fp for _, fp in _find_unbalanced_markup_with_fp(old_supp_text)}
+        old_tbl_fps = {fp for _, fp in _find_malformed_md_tables_with_fp(old_supp_text)}
+        newly_unbal = [item for item, fp in new_unbal_pairs if fp not in old_unbal_fps]
+        newly_tbl = [item for item, fp in new_tbl_pairs if fp not in old_tbl_fps]
+    else:
+        newly_unbal = []
+        newly_tbl = []
+    return {
+        "markup_unbalanced": [item for item, _ in new_unbal_pairs],
+        "new_markup_unbalanced": newly_unbal,
+        "malformed_tables": [item for item, _ in new_tbl_pairs],
+        "new_malformed_tables": newly_tbl,
+    }
+
+
 def count_prose_spelling(word: str, prose: str) -> int:
-    """Count word occurrences while skipping Title-Case proper nouns (e.g. `National Center`, `eQTL Catalogue`, `Center for Genomics`)."""
+    """Count word occurrences while skipping Title-Case proper nouns (e.g. `National Center`, `eQTL Catalogue`, `Anti-Defense`, `Center for Genomics`)."""
     count = 0
     for m in re.finditer(rf"\b{word}\b", prose, re.IGNORECASE):
         tok = m.group(0)
@@ -1147,6 +1364,8 @@ def count_prose_spelling(word: str, prose: str) -> int:
             before = prose[max(0, m.start() - 40):m.start()]
             after = prose[m.end():m.end() + 12]
             if re.search(r"\b(?:[A-Z]|[a-z]{1,3}[A-Z])[A-Za-z0-9\-]*[ \t]+$", before):
+                continue
+            if re.search(r"\b[A-Z][A-Za-z0-9]*-$", before):
                 continue
             # Mid-sentence proper institution like `the Center for Genomics` (not sentence-initial `Modeling of ...`)
             if before.strip() and not re.search(r"[.!?]\s*$", before) and re.match(r"[ \t]+(?:of|for)\b", after):
@@ -1174,11 +1393,12 @@ def count_em_dashes_prose(text: str) -> tuple[int, list[int]]:
     return total, lines
 
 
-def check_hygiene(old_text: str, new_text: str) -> dict:
+def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> dict:
     old_em, _ = count_em_dashes_prose(old_text)
     new_em, new_em_lines = count_em_dashes_prose(new_text)
 
     density = compute_density(new_text)
+    old_density = density if is_preflight else compute_density(old_text)
 
     prose_only = INLINE_CODE_RE.sub(" ", strip_non_prose(strip_references_section(new_text)))
     mixed_spelling = []
@@ -1235,6 +1455,7 @@ def check_hygiene(old_text: str, new_text: str) -> dict:
         "em_dashes_old": old_em,
         "em_dashes_new": new_em,
         "em_dash_lines": new_em_lines,
+        "old_density": old_density,
         "density": density,
         "body_max_sentence_words": density["body_max_sentence_words"],
         "body_sentences_gt_60w": density["body_sentences_gt_60w"],
@@ -1307,6 +1528,7 @@ def main() -> int:
     ap.add_argument("--old", default=None, help="Baseline file path or git:<rev>:<path> (required unless --preflight)")
     ap.add_argument("--new", required=True, help="Draft file path or git:<rev>:<path>")
     ap.add_argument("--supp", action="append", default=[], help="Companion supplementary file(s)")
+    ap.add_argument("--old-supp", action="append", default=[], help="Optional baseline supplementary file(s) to detect new markup/table regressions in --supp")
     ap.add_argument("--refs", default=None, help="Optional REFERENCES.md file")
     ap.add_argument("--show-all", action="store_true", help="Print all dense trigger sentences and warnings without truncation")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -1318,12 +1540,14 @@ def main() -> int:
     new_text = load_text(args.new)
     old_text = new_text if args.preflight else load_text(args.old)
     supp_text = "\n\n".join(load_text(p) for p in args.supp)
+    old_supp_text = "\n\n".join(load_text(p) for p in args.old_supp) if args.old_supp else None
     refs_text = load_text(args.refs) if args.refs else None
 
     cites = check_citations(old_text, new_text, refs_text)
     xrefs = check_xrefs(old_text, new_text, supp_text)
     acros = check_acronyms(old_text, new_text)
-    hyg = check_hygiene(old_text, new_text)
+    hyg = check_hygiene(old_text, new_text, is_preflight=args.preflight)
+    supp_chk = check_supp_integrity(old_supp_text, supp_text)
     recs = preflight_recommendations(hyg, has_supp=bool(args.supp))
 
     blockers = []
@@ -1363,12 +1587,36 @@ def main() -> int:
         else:
             blockers.append(f"Cited Supplementary targets missing from --supp: {newly_missing}")
 
+    if xrefs["out_of_order_xrefs"]:
+        old_ooo_map = {k: {x["cited"] for x in v} for k, v in xrefs["old_out_of_order_xrefs"].items()}
+        new_ooo_xrefs = {
+            k: [x for x in v if x["cited"] not in old_ooo_map.get(k, set())]
+            for k, v in xrefs["out_of_order_xrefs"].items()
+        }
+        new_ooo_xrefs = {k: v for k, v in new_ooo_xrefs.items() if v}
+        if args.preflight or not new_ooo_xrefs:
+            warnings.append(f"Out-of-order display-item first appearances (pre-existing): {xrefs['out_of_order_xrefs']}")
+        else:
+            warnings.append(f"Out-of-order display-item first appearances (advisory — verify in Layer B): {new_ooo_xrefs}")
+
     if hyg["markup_unbalanced"]:
         newly_unbal = hyg["new_markup_unbalanced"]
         if args.preflight or not newly_unbal:
             preexisting.append(f"Unbalanced markdown/parens/brackets (pre-existing): {hyg['markup_unbalanced']}")
         else:
             blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal}")
+
+    if supp_chk["markup_unbalanced"]:
+        if not args.preflight and supp_chk["new_markup_unbalanced"]:
+            blockers.append(f"New unbalanced markdown/parens/brackets in --supp: {supp_chk['new_markup_unbalanced']}")
+        elif args.preflight or not args.old_supp:
+            preexisting.append(f"Unbalanced markdown/parens/brackets in --supp (pre-existing): {supp_chk['markup_unbalanced']}")
+
+    if supp_chk["malformed_tables"]:
+        if not args.preflight and supp_chk["new_malformed_tables"]:
+            blockers.append(f"New malformed Markdown table rows in --supp: {supp_chk['new_malformed_tables']}")
+        elif args.preflight or not args.old_supp:
+            preexisting.append(f"Malformed Markdown table rows in --supp (pre-existing): {supp_chk['malformed_tables']}")
 
     if acros["lost_definitions_still_used"]:
         warnings.append(f"Acronyms defined in baseline but possibly undefined in final (advisory — verify in Layer B): {acros['lost_definitions_still_used']}")
@@ -1404,16 +1652,28 @@ def main() -> int:
         "cross_references": xrefs,
         "acronyms": acros,
         "hygiene": hyg,
+        "supp_integrity": supp_chk,
     }
 
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         d = hyg["density"]
+        od = hyg["old_density"]
         hdr = "Pre-Flight Readiness" if args.preflight else f"Layer-A Integrity Verdict: {verdict}"
         print(f"=== {hdr} ===")
-        print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])}) | {d['body_numbers']} nums ({d['numbers_per_sentence']}/sent; >4.5 secs: {len(d['crowded_sections'])})")
-        print(f"            {d['content_parens']} content parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}; {d['total_parens']} total) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
+        if args.preflight:
+            print(f"Density:    {d['body_words']:,} body words | {d['body_sentences']} sents (mean {d['mean_sentence_words']}w, max {d['body_max_sentence_words']}w, >60w: {len(d['body_sentences_gt_60w'])}) | {d['body_numbers']} nums ({d['numbers_per_sentence']}/sent; >4.5 secs: {len(d['crowded_sections'])})")
+            print(f"            {d['content_parens']} content parens ({d['parens_per_sentence']}/sent; >=3: {d['sents_3plus_parens']}, >=4: {d['sents_4plus_parens']}; {d['total_parens']} total) | >=3 P-vals: {d['sents_3plus_pvals']} (max {d['max_pvals_in_sentence']})")
+        else:
+            print(
+                f"Density:    {od['body_words']:,} -> {d['body_words']:,} body words ({d['body_words'] - od['body_words']:+,}) | "
+                f"{od['body_sentences']} -> {d['body_sentences']} sents (mean {od['mean_sentence_words']}w -> {d['mean_sentence_words']}w, max {od['body_max_sentence_words']}w -> {d['body_max_sentence_words']}w, >60w: {len(od['body_sentences_gt_60w'])} -> {len(d['body_sentences_gt_60w'])})"
+            )
+            print(
+                f"            nums/sent {od['numbers_per_sentence']} -> {d['numbers_per_sentence']} (>4.5 secs: {len(od['crowded_sections'])} -> {len(d['crowded_sections'])}) | "
+                f"content parens {od['content_parens']} ({od['parens_per_sentence']}/sent) -> {d['content_parens']} ({d['parens_per_sentence']}/sent; >=4: {d['sents_4plus_parens']}) | >=3 P-vals: {d['sents_3plus_pvals']}"
+            )
         print(f"Citations:  {cites['old_unique']} -> {cites['new_unique']} unique ({cites['new_total_mentions']} mentions)"
               + (f" | refs={cites['refs_total']}" if cites["refs_total"] is not None else ""))
         print(f"Cross-refs: {xrefs['old_refs']} -> {xrefs['new_refs']} unique Fig/Supp targets")
@@ -1461,6 +1721,14 @@ def main() -> int:
             print("\nWARNINGS:")
             for w in warnings:
                 print(f"  [*] {w}")
+        if not args.preflight and d.get("crowded_sections"):
+            print(f"\nRemaining High Numeric-Density Sections (>4.5 nums/sent; {len(d['crowded_sections'])} total):")
+            for sec in d["crowded_sections"]:
+                print(
+                    f"  - L{sec['line']:3d} {sec['heading'][:55]}: "
+                    f"{sec['words']}w, {sec['sentences']} sents, {sec['numbers']} nums "
+                    f"({sec['numbers_per_sentence']}/sent), {sec['parens_per_sentence']} parens/sent"
+                )
         if not args.preflight and d["dense_trigger_sentences"]:
             limit = None if args.show_all else 15
             shown = d["dense_trigger_sentences"][:limit]

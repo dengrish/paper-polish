@@ -52,8 +52,8 @@ Pre-Flight recommendations without editing files.
 Before asking questions, scan `<draft_dir>` (and any `supplement*` / `si`
 subfolder, plus sibling `scripts/` or `src/` folders for verifiers) for:
 - **Supplement(s):** `SUPPLEMENTARY*.md`, `SI*.md`, `supplement*.md`, `extended_data*.md` (pass all via repeated `--supp`; prose rules apply to `.tex`, scripts target Markdown).
-- **References & verifiers:** `REFERENCES*.md`, `refs*.md`, `bibliography*.md`; local helpers (e.g. `numbers.json`, `FIGURE_SPEC.md`, `verify_*.py` — respect existing Note order/anchors before Pass 1 and re-check after Pass 4).
-Flag any ambiguous archival target, missing Supplement, or local verifier scripts pinning Main-Text numbers during the Step 0 confirmation prompt below.
+- **References & verifiers:** `REFERENCES*.md`, `refs*.md`, `bibliography*.md`; local helpers (e.g. `numbers.json`, `FIGURE_SPEC.md`, `COVER_LETTER.md`, `verify_*.py` — read any `verify_*.py` upfront to respect its hard word/char caps, sequential citation/display-item ordering locks, forbidden-token rules, and existing Note order before Pass 1, and re-run it after Pass 4).
+Flag any ambiguous archival target, missing Supplement, or local verifier constraints (pinned numbers, sequential order locks, word caps, forbidden tokens) during the Step 0 confirmation prompt below.
 
 ## Sequential Procedure
 
@@ -116,14 +116,14 @@ Apply across both Passes 2 and 3 whenever companion defaults conflict:
   breaks citation/acronym order. Preserve target-journal Abstract rules.
 
 ### Pass 2 — Scientific Clarity & Consistency (`sciwrite`)
-1. Read `sciwrite/SKILL.md`. In **`SURGICAL`** mode, **skip**
+1. Read `sciwrite/SKILL.md`. If Step 0 flagged `FULL` solely for `>60w` sentences that Pass 1 already cleared (re-check post-Pass-1 density), narrow Pass 2 to **`SURGICAL`**. In **`SURGICAL`** mode, **skip**
    `references/section-guidance.md` and `references/summary-paragraph.md` unless
    Abstract or section structure is flagged; load them in `FULL` mode as needed.
 2. Apply `sciwrite` Passes 1–5 (plus Pass 6 when `summary-paragraph.md` is loaded)
-   per Step 0 scope (`SURGICAL`: concrete defects, cross-doc consistency, and—after
+   per active scope (`SURGICAL`: concrete defects, cross-doc consistency, and—after
    `focus` mode—narrative transitions in Pass-1-rewritten paragraphs plus
    Abstract/Discussion consistency with moved/promoted results; zero lateral
-   rewrites), keeping Pass-1 locked numbers and citations intact.
+   rewrites of clean untouched prose), keeping Pass-1 locked numbers and citations intact.
 3. Fix `sciwrite` Pass-5 factual/numeric bugs only when verified against raw
    source data/JSONs, and log each fix explicitly.
 
@@ -151,18 +151,26 @@ python3 <scidedense_dir>/scripts/audit_numbers.py --show-all \
 # 2. Pass 2–3 Main-Text number lock (pass1 -> final)
 python3 <scidedense_dir>/scripts/audit_numbers.py --strict-no-add \
   --old <run_tmp>/pass1_draft.md --new <draft_path>
-# 3. Structural & hygiene audit (baseline -> final)
+# 3. Structural, display-item order & hygiene audit (baseline -> final, incl. modified Supplement markup/tables)
 python3 <paper_polish_dir>/scripts/check_integrity.py --show-all \
   --old <run_tmp>/baseline_draft.md --new <draft_path> \
-  [--supp <supp_path>] [--refs <refs_path>]
+  [--old-supp <run_tmp>/baseline_supp/<name>] [--supp <supp_path>] [--refs <refs_path>]
+# 4. Supplement non-deletion check (run for each modified Supplement)
+python3 <scidedense_dir>/scripts/audit_numbers.py --show-all \
+  --old <run_tmp>/baseline_supp/<name> --new <supp_path>
 ```
 - **Lock rule (Check 2):** Non-zero exit is allowed only for logged Pass-5
   source-data fixes. *(If Pass 4 restores over-trimmed baseline numbers, sync
   those hunks into `pass1_draft.md` before re-running Check 2.)*
 - **Integrity boundary (Check 3):** Hard `BLOCKER`s (exit `1`) cover strictly
   mechanical regressions (dropped/unresolved citations, dropped/missing Fig/Supp
-  targets, newly unbalanced Markdown/math delimiters). Advisory `WARNING`s
-  (acronyms, citation order, mixed spelling, AI tells, em dashes, `>60w` sentences) go to Layer B.
+  targets, newly unbalanced Markdown/math delimiters in draft or `--supp`, newly
+  malformed Markdown tables in `--supp`). Advisory `WARNING`s (acronyms,
+  citation or display-item first-appearance order, mixed spelling, AI tells, em
+  dashes, `>60w` sentences) go to Layer B.
+- **Supplement non-deletion (Check 4):** Confirm `0` unintended `unaccounted`
+  drops from pre-existing Supplement text (new archived entries in
+  `added_or_mutated` are expected).
 
 #### Layer B — Fresh-Context Adversarial Diff Review
 Skip Layer B if `baseline -> final` has an empty diff (fixed point). Otherwise
@@ -204,4 +212,5 @@ One table comparing **Baseline -> After Pass 1 -> Final**: chosen mode (`Standar
 vs. `Focus`) and Pre-Flight scopes, body/full words, body parentheticals
 (content/total & per-sentence), inline numbers/sentence & crowded sections (`> 4.5`),
 max sentence (`>60w`), unique numeric tokens, Layer A/B verdicts (fixes, reverts,
-Pass-5 fixes), and any advisory figure-regeneration items from the Focus Plan.
+Pass-5 fixes), any advisory figure-regeneration items from the Focus Plan, and
+any downstream sync notes for companion bundle files (`COVER_LETTER.md`, `FIGURE_SPEC.md`).
