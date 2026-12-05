@@ -53,11 +53,11 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
        exact Supplement pointer) that stays in Main Text (purely obsolete
        exploratory dead ends may be archived wholly in the Supplement when
        explicitly approved in the plan, preserving 100% numeric conservation;
-       **hard gate:** during the prose pass, **never delete the sole Main-Text
-       citation to a reference or display item**—keep a minimal 1-clause anchor
-       carrying it and log the orphaned ref/table for a separate post-prose
-       renumbering/cleanup pass so Check 3 and sequential citation verifiers
-       never break). **Do not bury core falsifications, primary negative
+       **hard gate:** during the prose pass, **never delete the sole or
+       first-appearance Main-Text citation to a reference or display item**—keep
+       a minimal 1-clause anchor carrying it and log the orphaned ref/table for a
+       separate post-prose renumbering/cleanup pass so Check 3 and sequential
+       citation verifiers never break). **Do not bury core falsifications, primary negative
        controls, or boundary conditions limiting the paper's own main claim**—keep
        those clearly stated in Main Text.
      - **Propose promoting / restoring from Supplement (if any + why):** flag
@@ -132,9 +132,14 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
    em dashes, AI staging, passive clutter, or `>60w` sentences; keep en dashes
    (`–`) and existing UK/US spelling. If a relocated, promoted, or swapped
    paragraph shifts an acronym's **first expansion**, move that expansion to its
-   new earliest Main-Text occurrence, and do not strip shorthand/backticked
-   symbols still referenced in Figure Legends. Keep inline citations attached
-   and flag any citation-order shift introduced by cross-section swaps.
+   new earliest Main-Text occurrence (if relocation removes the sole Main-Text
+   occurrence of an acronym still used bare in untouched `Methods` or `Figure
+   Legends`, either retain its expansion in the Main-Text qualitative summary
+   when Legends use it or surgically move its first expansion to its earliest
+   `Methods` occurrence while respecting any `Methods` word cap), and do not
+   strip shorthand/backticked symbols still referenced in Figure Legends. Keep
+   inline citations attached and flag any citation-order shift introduced by
+   cross-section swaps.
 4. **Idempotency.** Edit only on absolute density triggers (or an approved Focus
    Plan in `focus` mode)—never a percentage cut quota. Never relocate Rule-1
    Keep numbers (all claims in standard mode; the 1–2 Core Headline Results per
@@ -240,13 +245,14 @@ supporting analyses summarized in crisp qualitative sentences pointing to the Su
      no pointer when nothing relocated).
 4. **Run the numeric conservation audit (mandatory):**
    ```bash
-   python3 <scidedense_dir>/scripts/audit_numbers.py --show-all --strict-conservation \
-     --old /tmp/baseline_draft.md --new path/to/draft.md \
-     --old-supp /tmp/baseline_supp.md --supp path/to/SUPPLEMENTARY.md
+   # Use a unique temp folder (`SD_TMP=$(mktemp -d /tmp/scidedense.XXXXXX)`) for baseline snapshots
+   python3 "<scidedense_dir>/scripts/audit_numbers.py" --show-all --strict-conservation \
+     --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" \
+     --old-supp "<run_tmp>/baseline_supp/01_<basename>" --supp "<supp_path>"
    ```
-   *(Or use `git:HEAD:...` only on a clean git tree; omit `--old-supp` for a
-   brand-new Supplement in `audit_numbers.py`, and use `--old-supp /dev/null`
-   in `check_integrity.py`; repeat `--supp` / `--old-supp` for multiple files.)*
+   *(Or use `git:HEAD:...` only on a clean git tree; pass `--old-supp /dev/null`
+   for a brand-new Supplement in both `audit_numbers.py` and `check_integrity.py`;
+   repeat `--supp` / `--old-supp` for multiple files.)*
 5. **Close gaps and check mutations.** Inspect `unaccounted`, `added_or_mutated`,
    and `partial_count_drops`. Higher-precision Supplement matches (`−0.0089` vs
    `−0.00891`) appear under `Archived in supp (higher)` and need no copy, and

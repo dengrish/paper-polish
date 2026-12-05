@@ -37,7 +37,10 @@ MINUS_TRANS = str.maketrans({"−": "-", "—": " ", "μ": "µ"})
 SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 SYMBOL_SUP_ASCII_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[-+]?\d+\}?")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([-+–]?\d+)\s*</sup>", re.IGNORECASE)
-_HTML_SYMBOL_SUP_RE = re.compile(r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*[-+–]?\d+\s*</sup>", re.IGNORECASE)
+_HTML_SYMBOL_SUP_RE = re.compile(
+    r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*(?:[-+–]?\d+|\d+[-+–])\s*</sup>",
+    re.IGNORECASE,
+)
 _HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
 
 # Normalize Unicode superscript exponents & LaTeX braces on base 10
@@ -58,7 +61,7 @@ SCI_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:"
     rf"(?:[-+])?10\^[-+]?\d+{_UNIT_ALT}?"
-    rf"|(?:[-+])?(?:\d+(?:,\d{{3}})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
+    rf"|(?:[-+])?(?:(?:[1-9]\d{{0,2}}(?:,\d{{3}})+|\d+)(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?{_UNIT_ALT}?"
     r")"
     r"(?!(?:[A-Za-z0-9_µ]|\.\d))"
 )
@@ -133,34 +136,54 @@ NON_BODY_HEADING_RE = re.compile(
 )
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
 _SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
-_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d)"
-_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d)"
+_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])"
+_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])"
 _ANY_XREF_TOK = rf"(?:{_PANEL_TOK}|{_PLAIN_XREF_TOK})"
 _ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:\s*[–\-]\s*{_ANY_XREF_TOK})?"
-_PANEL_COMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
-_PANEL_AND_GUARD = (
+_XREF_COMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
+_XREF_AND_VERBS = (
+    r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
+    r"|does|has|shows|confirms|reveals|demonstrates|indicates|suggests|illustrates|summarizes|summarises|compares"
+    r"|provides|presents|contains|includes|captures|depicts|quantifies|establishes|validates|verifies|explains"
+    r"|describes|reproduces|corroborates|refutes|falsifies|evaluates|assesses|examines|explores|identifies|detects"
+    r"|separates|distinguishes|resolves|reconciles|connects|remains|holds|persists|differs|varies|exceeds|outperforms"
+    r"|requires|allows|enables|produces|generates|represents|reflects|implies|proves|makes|takes|applies|combines"
+    r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
+    r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
+    r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
+)
+_XREF_AND_GUARD = (
     r"(?!\s*(?:°[CF]?|Å|Ω)"
     r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
     r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|pp|"
     r"of\s+which|out\s+of)\b"
     r"|(?:(?:independent|additional|extra|total|distinct|other|more|new|separate)\s+)?"
-    r"(?!(?:as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas)\b)"
+    rf"(?!(?:{_XREF_AND_VERBS})\b)"
     r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
     r"|(?<=\d{2}[xX])\s+[a-z])"
 )
-_PANEL_XREF_PLURAL_RE = re.compile(
-    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Figs\.?|Figures|Tables)\s+"
+_XREF_PLURAL_RE = re.compile(
+    r"\b(?:"
+    r"Extended\s+Data\s+(?:Figs\.?|Figures|Tables)"
+    r"|Supplementary\s+(?:Figs\.?|Figures|Tables|Notes)"
+    r"|Supp\.?\s*(?:Figs\.?|Figures|Tables|Notes)"
+    r"|Figs\.?|Figures|Tables"
+    r")\s*"
     rf"{_ANY_XREF_ITEM}"
-    rf"(?:\s*,\s*{_ANY_XREF_ITEM}{_PANEL_COMMA_FOLLOW})*"
-    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_ANY_XREF_ITEM}{_PANEL_AND_GUARD})?"
+    rf"(?:\s*,\s*{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})*"
+    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_ANY_XREF_ITEM}{_XREF_AND_GUARD})?"
 )
-_PANEL_XREF_SINGULAR_RE = re.compile(
-    r"\b(?:(?:Extended\s+Data|Supplementary|Supp\.?)\s+)?(?:Fig\.?|Figure|Table)\s+"
+_XREF_SINGULAR_RE = re.compile(
+    r"\b(?:"
+    r"Extended\s+Data\s+(?:Fig\.?|Figure|Table)"
+    r"|Supplementary\s+(?:Fig\.?|Figure|Table|Note)"
+    r"|Supp\.?\s*(?:Fig\.?|Figure|Table|Note)"
+    r"|Fig\.?|Figure|Table"
+    r")\s*"
     rf"{_ANY_XREF_ITEM}"
-    rf"(?:\s*,\s*{_PANEL_TOK}{_PANEL_COMMA_FOLLOW})*"
-    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_PANEL_TOK}{_PANEL_AND_GUARD})?"
+    rf"(?:\s*,\s*{_PANEL_TOK}{_XREF_COMMA_FOLLOW})*"
+    rf"(?:\s*(?:,\s*and\b|\band\b)\s*{_PANEL_TOK}{_XREF_AND_GUARD})?"
 )
-_PANEL_TOK_MASK_RE = re.compile(rf"(?:[–\-]\s*)?{_PANEL_TOK}(?:\s*[–\-])?")
 DECADE_AGE_RE = re.compile(
     r"\b(?:1[5-9]\d0|20[0-3]0)s\b|\b(?:their|his|her|early|mid|late)[-\s]+(?:[2-9]0\s*[–\-]\s*)?(?:[2-9]0)s\b",
     re.IGNORECASE,
@@ -298,19 +321,13 @@ def _normalize_dashes_for_numbers(text: str) -> str:
     return t.replace("–", " ")
 
 
-def _mask_panel_xrefs(text: str) -> str:
-    """Mask panel-lettered figure/table tokens (`1a, b`, `2g`, `2B`) inside singular and plural cross-refs without leaking units."""
-    def _repl(m: re.Match) -> str:
-        span = m.group(0)
-        if not re.search(r"\d[A-Za-z]", span):
-            return span
-        return _PANEL_TOK_MASK_RE.sub(" ", span)
-
-    t = _PANEL_XREF_PLURAL_RE.sub(_repl, text)
-    return _PANEL_XREF_SINGULAR_RE.sub(_repl, t)
+def _mask_display_xrefs(text: str) -> str:
+    """Mask singular and plural Figure/Table/Note/Extended Data cross-references so display-item IDs are never counted as data statistics."""
+    t = _XREF_PLURAL_RE.sub(" ", text)
+    return _XREF_SINGULAR_RE.sub(" ", t)
 
 
-_UNSIGNED_NUM = r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+_UNSIGNED_NUM = r"(?:(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
 _SCI_NUM_UNSIGNED = rf"(?:10\^[-+]?\d+|{_UNSIGNED_NUM}(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?)"
 _SCI_NUM_SIGNED = rf"(?:[-+])?{_SCI_NUM_UNSIGNED}"
 # Unspaced ASCII hyphen ranges propagate unambiguous units (avoiding algebraic `1-2x`, `10-3m`).
@@ -363,25 +380,25 @@ def preprocess_for_numbers(text: str) -> str:
     t = strip_urls_and_links(t)
     t = _strip_citations_preserving_intervals(t)
     t = LATEX_CITE_RE.sub("", t)
-    t = _mask_panel_xrefs(t)
+    t = _mask_display_xrefs(t)
     t = DECADE_AGE_RE.sub(" ", t)
     t = LATEX_TIMES_RE.sub("×", t)
-    # Normalize Unicode minus, Greek micro, exponent en-dashes, and HTML sup/sub BEFORE symbol-superscript
-    # stripping and range-unit propagation so `s^{−1}`, `10<sup>-5</sup>`, `*t*<sub>1/2</sub>`, and `10^–5–10^–3%` parse cleanly
+    # Normalize Unicode minus, Greek micro, exponent en-dashes, and HTML sub/sup BEFORE symbol-superscript
+    # stripping and range-unit propagation so `s^{−1}`, `R<sub>adj</sub><sup>2</sup>`, `Ca<sup>2+</sup>`, `10<sup>-5</sup>`, and `10^–5–10^–3%` parse cleanly
     t = t.translate(MINUS_TRANS)
     t = re.sub(r"(?<=[eE\^])–(?=\d)|(?<=\^\{)–(?=\d)", "-", t)
     t = _HTML_TEN_SUP_RE.sub(lambda m: "10^" + m.group(1).replace("–", "-"), t)
-    t = _HTML_SYMBOL_SUP_RE.sub(r"\1", t)
     t = _HTML_SUB_SPAN_RE.sub("", t)
+    t = _HTML_SYMBOL_SUP_RE.sub(r"\1", t)
     t = SYMBOL_SUP_UNICODE_RE.sub("", t)
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
     t = _propagate_range_units(t)
-    # Normalize hyphenated `-fold` (including distributed `11.9- and 10.1-fold`, `10³- and 10⁴-fold`, and `3.4-fold-8.6-fold`)
+    # Normalize hyphenated `-fold` (including 2- and 3+-element distributed `2.3-, 3.4-, and 4.5-fold`, `10³- and 10⁴-fold`, and `3.4-fold-8.6-fold`)
     # BEFORE dash splitting while leaving spaced `10 fold-dark` untouched.
     t = re.sub(
-        rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})-(?=\s+(?:and|or|to)\s+{_SCI_NUM_SIGNED}-fold(?![A-Za-z0-9_]|-[A-Za-z]))",
+        rf"(?<![A-Za-z0-9_.\^])({_SCI_NUM_SIGNED})-(?=(?:,\s*{_SCI_NUM_SIGNED}-)*(?:,\s*|\s+)(?:and|or|to)\s+{_SCI_NUM_SIGNED}-fold(?![A-Za-z0-9_]|-[A-Za-z]))",
         r"\1×",
         t,
         flags=re.IGNORECASE,

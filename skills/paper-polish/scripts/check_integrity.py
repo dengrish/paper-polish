@@ -57,13 +57,24 @@ _SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-
 _XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|-(?!S\d)[A-Za-z]))"
 _XITEM = rf"{_XID}(?:\s*[–\-]\s*{_XID})?"
 _XCOMMA_FOLLOW = r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|\r?\n|$|\(|\band\b|\bor\b|\bfor\b|\bin\b))"
+_XAND_VERBS = (
+    r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
+    r"|does|has|shows|confirms|reveals|demonstrates|indicates|suggests|illustrates|summarizes|summarises|compares"
+    r"|provides|presents|contains|includes|captures|depicts|quantifies|establishes|validates|verifies|explains"
+    r"|describes|reproduces|corroborates|refutes|falsifies|evaluates|assesses|examines|explores|identifies|detects"
+    r"|separates|distinguishes|resolves|reconciles|connects|remains|holds|persists|differs|varies|exceeds|outperforms"
+    r"|requires|allows|enables|produces|generates|represents|reflects|implies|proves|makes|takes|applies|combines"
+    r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
+    r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
+    r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
+)
 _XAND_GUARD = (
     r"(?!\s*(?:°[CF]?|Å|Ω)"
     r"|(?<!\d[A-Za-z])\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
     r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|pp|"
     r"of\s+which|out\s+of)\b"
     r"|(?:(?:independent|additional|extra|total|distinct|other|more|new|separate)\s+)?"
-    r"(?!(?:as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas)\b)"
+    rf"(?!(?:{_XAND_VERBS})\b)"
     r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
     r"|(?<=\d{2}[xX])\s+[a-z])"
 )
@@ -523,7 +534,10 @@ def is_structural_paren(inner: str) -> bool:
 
 _INLINE_SYMBOL_SUP_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*])\^\{?[−\-–+]?\d+\}?")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=\d[×xX]))10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
-_HTML_SYMBOL_SUP_RE = re.compile(r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*[−\-–+]?\d+\s*</sup>", re.IGNORECASE)
+_HTML_SYMBOL_SUP_RE = re.compile(
+    r"((?:[A-Za-zα-ωΑ-Ω\*]|</(?:i|em|b|strong)>))<sup>\s*(?:[−\-–+]?\d+|\d+[−\-–+])\s*</sup>",
+    re.IGNORECASE,
+)
 _HTML_SUB_SPAN_RE = re.compile(r"<sub>[^<\n]+</sub>", re.IGNORECASE)
 _INLINE_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?:"
@@ -545,8 +559,8 @@ def _count_inline_numbers(s: str) -> int:
     """Count inline numeric tokens in a sentence (excluding inline code, structural xrefs, symbol superscripts/subscripts, and HTML tags)."""
     plain = INLINE_CODE_RE.sub(" ", s)
     plain = _HTML_TEN_SUP_RE.sub(r"10^\1", plain)
-    plain = _HTML_SYMBOL_SUP_RE.sub(r"\1", plain)
     plain = _HTML_SUB_SPAN_RE.sub("", plain)
+    plain = _HTML_SYMBOL_SUP_RE.sub(r"\1", plain)
     plain = HTML_INLINE_TAG_RE.sub("", plain)
     plain = XREF_PLURAL_RE.sub(" ", plain)
     plain = XREF_SINGULAR_RE.sub(" ", plain)
@@ -679,7 +693,7 @@ def parse_citations(text: str) -> list[int]:
     # (including under ## References) before masking embedded ## References prose.
     full_no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
     defined_ref_links = set(MD_REF_DEF_RE.findall(full_no_code))
-    body_text = strip_references_section(text)
+    body_text = strip_references_section(strip_yaml_frontmatter(text))
     clean = INLINE_CODE_RE.sub(
         lambda m: m.group(0).replace("[", " ").replace("]", " "),
         strip_non_prose(body_text),
@@ -936,13 +950,13 @@ def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
             break
         after = sub[m.end():]
         if require_delim and not re.match(
-            r"^(?:\*{1,2})?(?:\s*(?:[.:|—–\-]|(?:,\s*and|\band|,|;)\s+(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)|$)",
+            r"^(?:\*{1,3}|_{1,2})?(?:\s*(?:[.:|—–\-(]|(?:,\s*and|\band|,|;)\s+(?:Supplementary|Supp\.?|Table|Fig\.?|Figure|Note)\b)|$)",
             after,
         ):
             break
         _add_xref_spec(out, canonical_xref_prefix(m.group(1)), m.group(2))
         pos += m.end()
-        m_sep = re.match(r"^(?:\*{1,2})?\s*(?:,\s*and|\band|,|;)\s+", lead[pos:])
+        m_sep = re.match(r"^(?:\*{1,3}|_{1,2})?\s*(?:,\s*and|\band|,|;)\s+", lead[pos:])
         if not m_sep:
             break
         pos += m_sep.end()
@@ -951,43 +965,62 @@ def _extract_leading_xrefs(lead: str, require_delim: bool = False) -> set[str]:
 
 def _extract_defined_supp_targets(supp_text: str) -> set[str]:
     """
-    Extract Supplement targets actually defined by section headings (`#`–`####`) or bold/italic
-    caption lead-ins (`**Supplementary Table 1.**`, `**Figure S1.**`), ignoring prose overviews,
-    TOCs, code fences, tables, and embedded References. Falls back to plain-text caption lead-ins
-    (`Supplementary Table 1: ...`) ONLY when the Supplement has no Markdown headings at all.
+    Extract Supplement targets actually defined by section headings (`#`–`######`) or
+    emphasis caption lead-ins (`**Supplementary Table 1.**`, `***Figure S1.***`, `_Table S1._`,
+    `> **Supplementary Table 1.**`), ignoring prose overviews, `*`/`-` TOC bullets, code fences,
+    tables, and embedded References. Falls back to plain-text caption lead-ins (`Supplementary Table 1: ...`)
+    ONLY when no `##`–`######` subheadings or emphasis/heading targets exist.
     """
     clean = strip_references_section(strip_yaml_frontmatter(supp_text))
     defined: set[str] = set()
     plain_defined: set[str] = set()
-    has_md_heading = False
+    has_sub_heading = False
     fence_char: str | None = None
     for ln in clean.splitlines():
         s = ln.strip()
         is_fence, fence_char = _fence_toggle(s, fence_char)
         if is_fence or fence_char is not None or not s:
             continue
-        mh = re.match(r"^#{1,4}\s+(.+?)\s*$", s)
+        mh = re.match(r"^(#{1,6})\s+(.+?)\s*$", s)
         if mh:
-            has_md_heading = True
-            lead = re.sub(r"^[/*_\s]+", "", mh.group(1))
+            if len(mh.group(1)) >= 2:
+                has_sub_heading = True
+            hdr = MD_LINK_TEXT_RE.sub(r"\1", mh.group(2))
+            lead = re.sub(r"^[/*_\s]+", "", hdr)
             lead = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", lead)
             lead = re.sub(r"^[*_\s]+", "", lead)
             defined.update(_extract_leading_xrefs(lead, require_delim=False))
             continue
-        mb = re.match(r"^\*{1,2}\s*(.+)$", s)
+        s_unq = re.sub(r"^(?:>\s*)+", "", s)
+        if not s_unq or s_unq.startswith("|") or LIST_ITEM_RE.match(ln) or LIST_ITEM_RE.match(s_unq):
+            continue
+        mb = re.match(r"^(?:\*{1,3}|_{1,2})(?!\s)(.+)$", s_unq)
         if mb:
             defined.update(_extract_leading_xrefs(mb.group(1), require_delim=True))
             continue
-        if not has_md_heading and not s.startswith("|") and not LIST_ITEM_RE.match(ln):
-            plain_defined.update(_extract_leading_xrefs(s, require_delim=True))
-    return defined if (defined or has_md_heading) else plain_defined
+        if not has_sub_heading:
+            plain_defined.update(_extract_leading_xrefs(s_unq, require_delim=True))
+    return defined if (defined or has_sub_heading) else plain_defined
 
 
-def find_missing_supp_targets(bases: set[str], supp_text: str | None) -> list[str]:
+def _extract_defined_supp_targets_from_source(supp: list[tuple[str, str]] | str) -> set[str]:
+    if isinstance(supp, str):
+        return _extract_defined_supp_targets(supp)
+    defined: set[str] = set()
+    for _, txt in supp:
+        defined.update(_extract_defined_supp_targets(txt))
+    return defined
+
+
+def find_missing_supp_targets(
+    bases: set[str],
+    supp_text: list[tuple[str, str]] | str | None,
+    require_figs: bool = False,
+) -> list[str]:
     if supp_text is None:
         return []
-    defined = _extract_defined_supp_targets(supp_text)
-    supp_has_figs = any(lbl.startswith("Supplementary Fig.") for lbl in defined)
+    defined = _extract_defined_supp_targets_from_source(supp_text)
+    supp_has_figs = require_figs or any(lbl.startswith("Supplementary Fig.") for lbl in defined)
     missing = []
     for lbl in sorted(bases):
         is_supp_target = (
@@ -1003,23 +1036,35 @@ def find_missing_supp_targets(bases: set[str], supp_text: str | None) -> list[st
 def check_xrefs(
     old_text: str,
     new_text: str,
-    supp_text: str | None,
-    old_supp_text: str | None = None,
+    supp_text: list[tuple[str, str]] | str | None,
+    old_supp_text: list[tuple[str, str]] | str | None = None,
     old_supp_is_new: bool = False,
 ) -> dict:
     old_bases = extract_xref_bases(old_text)
     new_bases = extract_xref_bases(new_text)
+    old_body_bases = extract_xref_bases("\n\n".join(p for _, p in body_lines_with_numbers(old_text)))
+    new_body_bases = extract_xref_bases("\n\n".join(p for _, p in body_lines_with_numbers(new_text)))
     old_narr_bases = extract_xref_bases(_narrative_paragraphs_text(old_text))
     new_narr_bases = extract_xref_bases(_narrative_paragraphs_text(new_text))
 
-    # Catch both prose drops masked by embedded Figure Legends and full-file target drops
-    dropped_bases = sorted((old_narr_bases - new_narr_bases) | (old_bases - new_bases))
+    # Catch body-only drops masked by Methods/Legends, narrative+Methods drops masked by Legends, and full-file drops
+    dropped_bases = sorted(
+        (old_body_bases - new_body_bases)
+        | (old_narr_bases - new_narr_bases)
+        | (old_bases - new_bases)
+    )
     if old_supp_is_new:
         old_missing: list[str] = []
+        old_had_figs = False
     else:
         old_supp_ref = old_supp_text if old_supp_text is not None else supp_text
         old_missing = find_missing_supp_targets(old_bases, old_supp_ref)
-    new_missing = find_missing_supp_targets(new_bases, supp_text)
+        old_had_figs = (
+            any(lbl.startswith("Supplementary Fig.") for lbl in _extract_defined_supp_targets_from_source(old_supp_ref))
+            if old_supp_ref is not None
+            else False
+        )
+    new_missing = find_missing_supp_targets(new_bases, supp_text, require_figs=old_had_figs)
     old_ooo_xrefs = find_out_of_order_xrefs(old_text)
     new_ooo_xrefs = find_out_of_order_xrefs(new_text)
 
@@ -1036,7 +1081,7 @@ def check_xrefs(
 
 def _clean_for_acronyms(text: str) -> str:
     """Strip YAML/comments/code fences/## References and mask images & inline code preserving offsets and line numbers."""
-    t = strip_yaml_frontmatter(strip_references_section(text))
+    t = strip_references_section(strip_yaml_frontmatter(text))
     t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
     t = MD_IMAGE_RE.sub(lambda m: " " * len(m.group(0)), t)
     t = MD_LINK_TEXT_RE.sub(r"\1", t)
@@ -1302,9 +1347,9 @@ def _strip_commonmark_code_spans(para: str) -> tuple[str, bool]:
 
 _NON_MARKUP_STAR_RE = re.compile(
     r"(?:"
-    r"(?:(?<=[¹²³⁴⁵⁶⁷⁸⁹%✓✗✔✘†‡\x00])(\*{1,3})|(?<!\*)\b\d+(?:\.\d+)?(\*{1,3})|(?<![\w*])[A-Za-z](\*))(?=[\s,.;:)\]/=\-]|$)"
+    r"(?:(?<=[¹²³⁴⁵⁶⁷⁸⁹%✓✗✔✘†‡])(\*{1,3})|(?<=\x00)(\*)|(?<!\*)\b(?:[A-Za-z]{1,2}\d+|\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)(\*{1,3})|(?<![\w*])[A-Za-z](\*))(?=[\s,.;:)\]/=\-]|$)"
     r"|(?<=[A-Z0-9])(\*)(?=\d+(?![0-9*]))"
-    r"|(?<![\w*])[A-Za-z](\*)(?=[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9*]))"
+    r"|(?<![\w*])[A-Za-z](\*)(?=[A-Za-z][A-Za-z0-9]*(?=[\s);:\]]|$|\.(?!\w)))"
     r"|(?:^|(?<=[\(\s,;]))(\*{1,3})(?=[\)\s,;:]|$)"
     r")"
 )
@@ -1312,30 +1357,37 @@ _NON_MARKUP_STAR_RE = re.compile(
 
 def _strip_non_markup_stars(text_s: str) -> str:
     """
-    Parity-aware exemption for scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
-    `0.001***`, `| *** |`, `0.0001 ***`, `x*`, `x*/y*`, `x*=0.5`, `HLA-B*27`, `CYP2D6*4`,
-    `O(n*log n)`, `N*k`): strips a candidate star run ONLY when preceding bold/italic counts
-    are even, so closing markup like `*Figure 1*`, `*P < 0.05*`, `**20%**`, `*R²*`,
-    `**P < 0.01**`, `*J. R. Stat. Soc. B*`, `n*log*`, and `A*27*` stays balanced.
+    Linear-time parity-aware exemption for scientific stars (`Jones²*`, `0.42*`, `P < 0.01**`,
+    `0.001***`, `1.2e5***`, `d2*`, `T2*`, `| *** |`, `0.0001 ***`, `x*`, `x*/y*`, `x*=0.5`,
+    `HLA-B*27`, `CYP2D6*4`, `O(n*log n)`, `N*k`): strips a candidate star run ONLY when
+    preceding bold/italic counts are even, so closing markup like `*Figure 1*`, `*P < 0.05*`,
+    `**20%**`, `*R²*`, `**P < 0.01**`, `d*N/dS*`, `p*K_a*`, `K*d,app*`, `P*adj-BH*`, `n*log*`,
+    and `A*27*` stays balanced.
     """
     out_parts: list[str] = []
     last = 0
+    prior_bold = 0
+    prior_italic = 0
     for m in _NON_MARKUP_STAR_RE.finditer(text_s):
-        grp_idx = next(i for i in range(1, 7) if m.group(i) is not None)
+        grp_idx = next(i for i in range(1, 8) if m.group(i) is not None)
         star_start, star_end = m.start(grp_idx), m.end(grp_idx)
+        seg = text_s[last:star_start]
+        for r in re.finditer(r"\*+", seg):
+            rl = r.end() - r.start()
+            prior_bold += rl // 2
+            prior_italic += rl % 2
         k = star_end - star_start
         bold_add, italic_add = k // 2, k % 2
-        prefix_so_far = "".join(out_parts) + text_s[last:star_start]
-        prior_runs = [len(r.group(0)) for r in re.finditer(r"\*+", prefix_so_far)]
-        prior_bold = sum(r // 2 for r in prior_runs)
-        prior_italic = sum(r % 2 for r in prior_runs)
-        if grp_idx == 6:
+        if grp_idx == 7:
             ok = prior_bold % 2 == 0 and prior_italic % 2 == 0
         else:
             ok = (bold_add == 0 or prior_bold % 2 == 0) and (italic_add == 0 or prior_italic % 2 == 0)
-        if ok:
-            out_parts.append(text_s[last:star_start])
-            last = star_end
+        out_parts.append(seg)
+        if not ok:
+            out_parts.append(text_s[star_start:star_end])
+            prior_bold += bold_add
+            prior_italic += italic_add
+        last = star_end
     out_parts.append(text_s[last:])
     return "".join(out_parts)
 
@@ -1350,13 +1402,26 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     no_math = re.sub(r"\$\$[\s\S]+?\$\$", "math", clean_p)
     if "$$" in no_math:
         found.append("unbalanced_display_math")
+    # Pass 1: unambiguous digit-starting inline LaTeX math (`$1 - R^2$`, `$1 - \alpha$`, `$1/2$`, `$1:1$`, `$0, 1$`)
     no_math = re.sub(
-        r"(?:^|(?<=[\s(\[—–/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥]))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kMB])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
+        r"(?<!\\)\$\d(?:\\.|[^$\n();])*?(?:[-+–−*=<>^_\\:]|/\d|,\s*\d)(?:\\.|[^$\n();])*?(?<!\s)(?<!\\)\$(?![0-9])",
+        "math",
+        no_math,
+    )
+    # Pass 2: currency literals (`$5`, `$50K`, `$500/genome`, `$10-$20`, `-$50`, `US$500`, `<$5`)
+    no_math = re.sub(
+        r"(?:^|(?<=[\s(\[—–\-+/≈~\"'\*])|(?<![\$\\][<>≤≥])(?<=[<>≤≥])|(?<=(?:US|CA|AU|NZ|HK)))(?<!\\)\$\d+(?:,\d{3})*(?:\.\d+)?(?:[kKMBT])?(?=[\s,.;:)\]\–\-/\*]|$)(?!\s+[*/=<>^\\])",
         "curr",
         no_math,
     )
+    # Pass 3: general inline LaTeX math (`$P < 0.01$`, `$<$0.05`, `12.4$\pm$0.3`, `$\sim$5-fold`)
     no_math = re.sub(r"(?<!\\)\$(?!\s)(?:\\.|[^$\\\n])*?(?<!\s)(?<!\\)\$", "math", no_math)
-    _ep = r"(?:[-+−–]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?|[-+−–]?(?:∞|inf))"
+    _ep_num = (
+        r"(?:10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+        r"|(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)"
+        r"(?:%|\s?(?:[kKMB]|bp|kb|Mb|Gb|aa|nt|ms|s|min|hr|hrs|nm|µm|mm|cm|m|km|mg|g|kg|mL|L|mM|µM|nM|Da|kDa))?"
+    )
+    _ep = rf"(?:[-+−–]?{_ep_num}|[-+−–]?(?:∞|inf|Inf|INF))"
     no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
     no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
     if no_intervals.count("(") != no_intervals.count(")"):
@@ -1375,6 +1440,11 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     if italic_cnt % 2 != 0:
         found.append(f"odd_italic_markers ({italic_cnt})")
     return found
+
+
+def _is_emphasis_markup_issue(item: dict) -> bool:
+    iss = item.get("issue", "")
+    return "odd_bold_markers" in iss or "odd_italic_markers" in iss
 
 
 _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\|")
@@ -1714,7 +1784,7 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
     density = compute_density(new_text)
     old_density = density if is_preflight else compute_density(old_text)
 
-    prose_only = BARE_URL_RE.sub(" ", INLINE_CODE_RE.sub(" ", strip_non_prose(strip_references_section(new_text))))
+    prose_only = BARE_URL_RE.sub(" ", INLINE_CODE_RE.sub(" ", strip_non_prose(strip_references_section(strip_yaml_frontmatter(new_text)))))
     mixed_spelling = []
     for uk_forms, us_forms in UK_US_FAMILIES:
         uk_hits = [(w, count_prose_spelling(w, prose_only)) for w in uk_forms]
@@ -1769,6 +1839,14 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
     new_tbl = [item for item, _ in new_tbl_pairs]
     newly_tbl = _diff_new_by_fp(old_tbl_pairs, new_tbl_pairs)
 
+    spaced_en_cnt = 0
+    spaced_en_lines: list[int] = []
+    for line_no, para in iter_paragraphs(new_text, body_only=True):
+        c_en = INLINE_CODE_RE.sub("", para).count(" – ")
+        if c_en:
+            spaced_en_cnt += c_en
+            spaced_en_lines.append(line_no)
+
     return {
         "em_dashes_old": old_em,
         "em_dashes_new": new_em,
@@ -1776,6 +1854,8 @@ def check_hygiene(old_text: str, new_text: str, is_preflight: bool = False) -> d
         "em_dashes_body_old": old_body_em,
         "em_dashes_body_new": new_body_em,
         "em_dash_body_lines": new_body_em_lines,
+        "spaced_en_dashes_body": spaced_en_cnt,
+        "spaced_en_dash_body_lines": spaced_en_lines,
         "old_density": old_density,
         "density": density,
         "body_max_sentence_words": density["body_max_sentence_words"],
@@ -1871,17 +1951,13 @@ def main() -> int:
         if (args.preflight or not args.old_supp)
         else [(Path(p).name if not p.startswith("git:") else p.split(":", 2)[-1], load_text(p)) for p in args.old_supp]
     )
-    supp_text = "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in supp_files) if args.supp else None
+    supp_source = supp_files if args.supp else None
     is_brand_new_supp = bool(args.old_supp) and all(p in ("/dev/null", os.devnull) for p in args.old_supp)
-    old_supp_text = (
-        None
-        if (old_supp_files is None or is_brand_new_supp)
-        else "\n\n".join(strip_yaml_frontmatter(txt) for _, txt in old_supp_files)
-    )
+    old_supp_source = None if (old_supp_files is None or is_brand_new_supp) else old_supp_files
     refs_text = load_text(args.refs) if args.refs else None
 
     cites = check_citations(old_text, new_text, refs_text)
-    xrefs = check_xrefs(old_text, new_text, supp_text, old_supp_text=old_supp_text, old_supp_is_new=is_brand_new_supp)
+    xrefs = check_xrefs(old_text, new_text, supp_source, old_supp_text=old_supp_source, old_supp_is_new=is_brand_new_supp)
     acros = check_acronyms(old_text, new_text)
     hyg = check_hygiene(old_text, new_text, is_preflight=args.preflight)
     supp_chk = check_supp_integrity(old_supp_files, supp_files)
@@ -1936,12 +2012,20 @@ def main() -> int:
         else:
             warnings.append(f"Out-of-order display-item first appearances (advisory — verify in Layer B): {new_ooo_xrefs}")
 
-    if hyg["markup_unbalanced"]:
-        newly_unbal = hyg["new_markup_unbalanced"]
-        if args.preflight or not newly_unbal:
-            preexisting.append(f"Unbalanced markdown/parens/brackets (pre-existing): {hyg['markup_unbalanced']}")
+    struct_unbal = [x for x in hyg["markup_unbalanced"] if not _is_emphasis_markup_issue(x)]
+    new_struct_unbal = [x for x in hyg["new_markup_unbalanced"] if not _is_emphasis_markup_issue(x)]
+    emph_unbal = [x for x in hyg["markup_unbalanced"] if _is_emphasis_markup_issue(x)]
+    new_emph_unbal = [x for x in hyg["new_markup_unbalanced"] if _is_emphasis_markup_issue(x)]
+    if struct_unbal:
+        if args.preflight or not new_struct_unbal:
+            preexisting.append(f"Unbalanced structural delimiters (pre-existing): {struct_unbal}")
         else:
-            blockers.append(f"Unbalanced markdown/parens/brackets on lines: {newly_unbal}")
+            blockers.append(f"Unbalanced structural delimiters on lines: {new_struct_unbal}")
+    if emph_unbal:
+        if args.preflight or not new_emph_unbal:
+            warnings.append(f"Potential unbalanced emphasis markers (* / **, pre-existing): {emph_unbal}")
+        else:
+            warnings.append(f"Potential unbalanced emphasis markers (* / **; advisory — verify in Layer B): {new_emph_unbal}")
 
     if hyg["malformed_tables"]:
         newly_tbl = hyg["new_malformed_tables"]
@@ -1950,11 +2034,20 @@ def main() -> int:
         else:
             blockers.append(f"Malformed Markdown table rows on lines: {newly_tbl}")
 
-    if supp_chk["markup_unbalanced"]:
-        if not args.preflight and supp_chk["new_markup_unbalanced"]:
-            blockers.append(f"New unbalanced markdown/parens/brackets in --supp: {supp_chk['new_markup_unbalanced']}")
+    supp_struct_unbal = [x for x in supp_chk["markup_unbalanced"] if not _is_emphasis_markup_issue(x)]
+    supp_new_struct_unbal = [x for x in supp_chk["new_markup_unbalanced"] if not _is_emphasis_markup_issue(x)]
+    supp_emph_unbal = [x for x in supp_chk["markup_unbalanced"] if _is_emphasis_markup_issue(x)]
+    supp_new_emph_unbal = [x for x in supp_chk["new_markup_unbalanced"] if _is_emphasis_markup_issue(x)]
+    if supp_struct_unbal:
+        if not args.preflight and supp_new_struct_unbal:
+            blockers.append(f"New unbalanced structural delimiters in --supp: {supp_new_struct_unbal}")
         else:
-            preexisting.append(f"Unbalanced markdown/parens/brackets in --supp (pre-existing): {supp_chk['markup_unbalanced']}")
+            preexisting.append(f"Unbalanced structural delimiters in --supp (pre-existing): {supp_struct_unbal}")
+    if supp_emph_unbal:
+        if not args.preflight and supp_new_emph_unbal:
+            warnings.append(f"Potential unbalanced emphasis markers in --supp (* / **; advisory — verify in Layer B): {supp_new_emph_unbal}")
+        else:
+            warnings.append(f"Potential unbalanced emphasis markers in --supp (* / **, pre-existing): {supp_emph_unbal}")
 
     if supp_chk["malformed_tables"]:
         if not args.preflight and supp_chk["new_malformed_tables"]:
@@ -1969,7 +2062,11 @@ def main() -> int:
         ubd = acros["used_before_defined"] if args.show_all else acros["used_before_defined"][:8]
         warnings.append(f"Acronyms used bare before earliest definition: {ubd}")
     if hyg["em_dashes_new"] > 0:
-        warnings.append(f"Em-dashes remaining ({hyg['em_dashes_new']}) on lines: {hyg['em_dash_lines']}")
+        non_body_em = hyg["em_dashes_new"] - hyg["em_dashes_body_new"]
+        em_detail = f"{hyg['em_dashes_new']} total; {hyg['em_dashes_body_new']} body, {non_body_em} Methods/Legends" if non_body_em > 0 else f"{hyg['em_dashes_new']}"
+        warnings.append(f"Em-dashes remaining ({em_detail}) on lines: {hyg['em_dash_lines']}")
+    if hyg["spaced_en_dashes_body"] > 0:
+        warnings.append(f"Spaced en-dashes (' – ') in body prose ({hyg['spaced_en_dashes_body']}) on lines: {hyg['spaced_en_dash_body_lines']}")
     if hyg["body_sentences_gt_60w"]:
         gt60_locs = [f"L{x['line']}({x['words']}w)" for x in hyg["body_sentences_gt_60w"]]
         gt60_slice = gt60_locs if args.show_all else gt60_locs[:10]
@@ -2027,7 +2124,12 @@ def main() -> int:
                   f" | used_before_def={len(acros['used_before_defined'])}")
         else:
             print(f"Acronyms:   {acros['new_defined_count']} defined | used_before_def={len(acros['used_before_defined'])}")
-        print(f"Hygiene:    em-dashes {hyg['em_dashes_old']} -> {hyg['em_dashes_new']}"
+        em_body_note = (
+            f" (body {hyg['em_dashes_body_old']} -> {hyg['em_dashes_body_new']})"
+            if (hyg["em_dashes_body_old"] != hyg["em_dashes_old"] or hyg["em_dashes_body_new"] != hyg["em_dashes_new"])
+            else ""
+        )
+        print(f"Hygiene:    em-dashes {hyg['em_dashes_old']} -> {hyg['em_dashes_new']}{em_body_note}"
               f" | mixed UK/US={len(hyg['mixed_uk_us_spelling'])}"
               f" | AI tells={len(hyg['ai_tell_hits'])}"
               f" | unbalanced={len(hyg['markup_unbalanced'])}")

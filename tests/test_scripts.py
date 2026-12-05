@@ -709,7 +709,7 @@ class TestCheckIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             draft = td / "draft.md"
-            draft.write_text("## Results\n\nBroken *italic on baseline.\n")
+            draft.write_text("## Results\n\nBroken (paren on baseline.\n")
             r = subprocess.run(
                 [sys.executable, str(INTEG_SCRIPT), "--preflight", "--new", str(draft)],
                 text=True, capture_output=True,
@@ -952,14 +952,14 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(toks("See Figs. 1a,b and 2h."), [])
         self.assertEqual(toks("See Figs. 1a–c, e and 2a–d."), [])
         self.assertEqual(toks("See Extended Data Figs. 1a, b and 2g."), [])
-        self.assertEqual(toks("See Figs. 1 and 2g."), ["1"])
-        self.assertEqual(toks("See Fig. 1 and Fig. 2g."), ["1"])
-        self.assertEqual(toks("See Tables 1 and 2B."), ["1"])
-        self.assertEqual(toks("See Figs. 1g-2."), ["2"])
-        self.assertEqual(toks("See Figs. 1-2h."), ["1"])
-        # Real gram measurements after a comma must NOT be masked as panels
-        self.assertEqual(toks("As shown in Fig. 1, 20g of sample was weighed."), ["1", "20g"])
-        self.assertEqual(toks("As shown in Figs. 1–3, 20g of protein was purified."), ["1", "3", "20g"])
+        self.assertEqual(toks("See Figs. 1 and 2g."), [])
+        self.assertEqual(toks("See Fig. 1 and Fig. 2g."), [])
+        self.assertEqual(toks("See Tables 1 and 2B."), [])
+        self.assertEqual(toks("See Figs. 1g-2."), [])
+        self.assertEqual(toks("See Figs. 1-2h."), [])
+        # Real gram measurements after a comma must NOT be masked as display-item refs
+        self.assertEqual(toks("As shown in Fig. 1, 20g of sample was weighed."), ["20g"])
+        self.assertEqual(toks("As shown in Figs. 1–3, 20g of protein was purified."), ["20g"])
 
         # Bug 3: Nature-style lowercase liter units (`ml`, `ul`, `µl`, `ng/ml`, `mg/dl`) + µ lookahead
         self.assertEqual(
@@ -1068,8 +1068,8 @@ class TestCheckIntegrity(unittest.TestCase):
             return [t for t, occs in an.extract_numbers_with_context(s).items() for _ in occs]
 
         # H2: plural xrefs do NOT chain `, <num>` after `and`; comma-unit measurements stay intact in both scripts
-        self.assertEqual(toks("As summarized in Tables 1–2, 10g was administered."), ["1", "2", "10g"])
-        self.assertEqual(toks("As shown in Figs. 1 and 2, 24h post-treatment survival fell."), ["1", "2", "24h"])
+        self.assertEqual(toks("As summarized in Tables 1–2, 10g was administered."), ["10g"])
+        self.assertEqual(toks("As shown in Figs. 1 and 2, 24h post-treatment survival fell."), ["24h"])
         for unit_s, exp_tok in [
             ("Tables 1–2, 5M was observed.", "5M"),
             ("Tables 1–2, 100k total reads.", "100k"),
@@ -1107,7 +1107,7 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(toks("See Fig. 1a and 1g for details."), [])
         self.assertEqual(toks("See Fig. 1a, 1g for details."), [])
         self.assertEqual(toks("See Fig. 1g and 2h for details."), [])
-        self.assertEqual(toks("See Fig. 1–2g for details."), ["1"])
+        self.assertEqual(toks("See Fig. 1–2g for details."), [])
         self.assertEqual(toks("See Figs. 1a and b, and 2g."), [])
         self.assertEqual(toks("See Figs. 1a, b, and c and 2g."), [])
         self.assertEqual(ci.extract_xref_bases("See Figs. 1a and b, and 2g."), {"Fig. 1", "Fig. 2"})
@@ -1263,11 +1263,11 @@ class TestCheckIntegrity(unittest.TestCase):
             # Isolated mixed spelling on a lean draft should keep Pass 2 in SURGICAL mode
             self.assertTrue(rep["preflight_recommendations"]["pass2_sciwrite"].startswith("SURGICAL"))
 
-            # Mechanical regressions (dropped ref, missing supp target, unresolved cite, unbalanced markup) -> BLOCKER
+            # Mechanical regressions (dropped ref, missing supp target, unresolved cite, structural delimiter) -> BLOCKER
             new_bad = td / "bad.md"
             new_bad.write_text(
                 "## Results\n\n"
-                "We saw *broken italic[1][99] (Supplementary Table 2).\n"
+                "We saw (broken paren[1][99] (Supplementary Table 2).\n"
             )
             r_bad = subprocess.run(
                 [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old), "--new", str(new_bad), "--supp", str(supp), "--refs", str(refs)],
@@ -2058,6 +2058,163 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(ci.parse_citations(fmt_int), [])
         for tok in ("12", "18", "32", "58"):
             self.assertIn(tok, an.extract_numbers_with_context(fmt_int))
+
+    def test_v170_audit_blockers_majors_and_minors(self):
+        # B-B1: audit_numbers masks ALL Figure/Table/Note/Extended Data cross-refs (no Check-2 deadlock on pointer dedup or panel refinement)
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Accuracy was 82.4% (Supplementary Note 1; Supplementary Table 8; Extended Data Fig. 2).").keys()),
+            {"82.4%"},
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            p1, fin = td / "pass1.md", td / "final.md"
+            p1.write_text("## Results\n\nEffect was 82.4% (Extended Data Fig. 2, Supplementary Table 8). Details (Supplementary Table 8).\n")
+            fin.write_text("## Results\n\nEffect was 82.4% (Extended Data Fig. 2a, Supplementary Table 8). Details.\n")
+            r_lock = subprocess.run(
+                [sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(p1), "--new", str(fin)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_lock.returncode, 0, r_lock.stdout + r_lock.stderr)
+
+        # B-M1: Body-only xref drop check catches dropping an entire Main Figure even when untouched ## Methods cites it
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old_d, new_d = td / "old.md", td / "new.md"
+            meth = "\n\n## Methods\n\nWe evaluated Fig. 5a across cohorts.\n"
+            old_d.write_text("## Results\n\nPrimary finding (Fig. 5a).\n" + meth)
+            new_d.write_text("## Results\n\nPrimary finding.\n" + meth)
+            r_f5 = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old_d), "--new", str(new_d)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_f5.returncode, 1)
+            self.assertEqual(json.loads(r_f5.stdout)["cross_references"]["dropped_figure_or_supp_refs"], ["Fig. 5"])
+
+        # A-B1, A-B2, A-B3, A-M2: `*` TOC bullets ignored, deleted all-figs caught via old_supp, multi-file # References isolated, caption variants accepted
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            draft = td / "draft.md"
+            osupp, nsupp = td / "old_supp.md", td / "new_supp.md"
+            # A-B1a: `*` TOC bullet must NOT mask deleted section
+            draft.write_text("## Results\n\nSee Supplementary Tables 1–2.\n")
+            toc = "# Supplementary Information\n\n* Supplementary Table 1: First\n* Supplementary Table 2: Second\n\n"
+            osupp.write_text(toc + "## Supplementary Table 1\nData.\n\n## Supplementary Table 2\nData.\n")
+            nsupp.write_text(toc + "## Supplementary Table 1\nData.\n")
+            r_toc = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", str(osupp), "--supp", str(nsupp)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_toc.returncode, 1)
+            self.assertEqual(json.loads(r_toc.stdout)["cross_references"]["missing_supp_targets"], ["Supplementary Table 2"])
+
+            # A-B1b: `* Supplementary Fig. 1: Separate PDF` must NOT activate missing-figure BLOCKER
+            d_f1, d_f12, s_sep = td / "f1.md", td / "f12.md", td / "s_sep.md"
+            d_f1.write_text("## Results\n\nSee Supplementary Fig. 1.\n")
+            d_f12.write_text("## Results\n\nSee Supplementary Figs. 1 and 2.\n")
+            s_sep.write_text("# Supplementary Information\n\n* Supplementary Fig. 1: Separate PDF\n\n## Supplementary Table 1\nData.\n")
+            r_sep = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_f1), "--new", str(d_f12), "--old-supp", str(s_sep), "--supp", str(s_sep)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_sep.returncode, 0, r_sep.stdout + r_sep.stderr)
+
+            # A-B2: Deleting ALL Supplementary Fig. sections from --supp must still trigger BLOCKER vs --old-supp
+            os_figs, ns_nofigs = td / "os_figs.md", td / "ns_nofigs.md"
+            os_figs.write_text("## Supplementary Fig. 1\nCaption 1.\n\n## Supplementary Fig. 2\nCaption 2.\n")
+            ns_nofigs.write_text("## Supplementary Table 1\nData.\n")
+            r_delfig = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(d_f12), "--new", str(d_f12), "--old-supp", str(os_figs), "--supp", str(ns_nofigs)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_delfig.returncode, 1)
+            self.assertEqual(json.loads(r_delfig.stdout)["cross_references"]["missing_supp_targets"], ["Supplementary Fig. 1", "Supplementary Fig. 2"])
+
+            # A-B3: Multi-file --supp isolates `# References` across files
+            d_m1, d_m2 = td / "m1.md", td / "m2.md"
+            s1, s2 = td / "ms1.md", td / "ms2.md"
+            d_m1.write_text("## Results\n\nSee Supplementary Note 1.\n")
+            d_m2.write_text("## Results\n\nSee Supplementary Note 1 and Supplementary Table 1.\n")
+            s1.write_text("# Supplementary Notes\n\n## Supplementary Note 1\nDetails.\n\n# References\n\n1. Ref A.\n")
+            s2.write_text("## Supplementary Table 1\n\n| A | B |\n|---|---|\n| 1 | 2 |\n")
+            r_multi = subprocess.run(
+                [
+                    sys.executable, str(INTEG_SCRIPT), "--json",
+                    "--old", str(d_m1), "--new", str(d_m2),
+                    "--old-supp", str(s1), "--old-supp", str(s2),
+                    "--supp", str(s1), "--supp", str(s2),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_multi.returncode, 0, r_multi.stdout + r_multi.stderr)
+
+        # A-M2: Valid heading & caption variants
+        for supp_s in (
+            "**Supplementary Table 1 (summary).** Cohorts.\n",
+            "***Supplementary Table 1.*** Cohorts.\n",
+            "_Supplementary Table 1._ Cohorts.\n",
+            "> **Supplementary Table 1.** Cohorts.\n",
+            "##### Supplementary Table 1: Cohorts\n",
+            "## [Supplementary Table 1](#st1): Cohorts\n",
+            "# Supplementary Information\n\nSupplementary Table 1: Cohorts.\n",
+        ):
+            self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, supp_s), [], msg=supp_s)
+
+        # A-B4 & A-M3: Inline digit-starting LaTeX math + currency variants + scientific half-open intervals
+        math_curr_doc = (
+            "## Results\n\n"
+            "Residual variance was $1 - R^2$, $1 - \\alpha$, $1 + \\epsilon$, $1/2$, $1:1$, and $0, 1$. Significance held ($P < 0.01$). "
+            "Sequencing cost was $50K ($n = 20$), $10-$20 ($n = 50$), -$50 ($P < 0.01$), and US$500 ($n = 10$). "
+            "Bins spanned [0, Inf), (10, Inf], [10⁻⁴, 10⁻³), [10^-4, 10^-3), and [0, 100 kb).\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(math_curr_doc), [])
+
+        # A-B5: 3rd-person singular `-s` verbs after `and <N>` keep final display item
+        self.assertEqual(
+            ci.extract_xref_bases("Analysis of Supplementary Tables 1 and 2 confirms and Figs. 1 and 2 reveals high accuracy."),
+            {"Supplementary Table 1", "Supplementary Table 2", "Fig. 1", "Fig. 2"},
+        )
+        self.assertEqual(ci.extract_xref_bases("See Supplementary Tables 1 and 20 cohorts were analyzed."), {"Supplementary Table 1"})
+
+        # A-B6, A-M4, A-m1 & Option 2: balanced partial-word italics, alphanumeric star-symbols, O(N) speed, code+`**`, emphasis as WARNING (not exit-1 BLOCKER)
+        self.assertEqual(
+            ci.find_unbalanced_markup("We measured d*N/dS*, p*K_a*, K*d,app*, P*adj-BH*, d2*, T2*-weighted MRI, and 1.2e5***.\n"),
+            [],
+        )
+        self.assertEqual(len(ci.find_unbalanced_markup("The metric `foo`** is high.\n")), 1)
+        import time
+        t0 = time.monotonic()
+        ci._strip_non_markup_stars("0.01* " * 15000)
+        self.assertLess(time.monotonic() - t0, 1.0)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            od, nd = td / "o.md", td / "n.md"
+            od.write_text("## Results\n\nClean sentence.\n")
+            nd.write_text("## Results\n\nClean sentence with *dangling italic and spaced – dash.\n")
+            r_emp = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(od), "--new", str(nd)], text=True, capture_output=True)
+            self.assertEqual(r_emp.returncode, 0)
+            rep_emp = json.loads(r_emp.stdout)
+            self.assertEqual(rep_emp["blockers"], [])
+            w_emp = " ".join(rep_emp["warnings"])
+            self.assertIn("emphasis markers", w_emp)
+            self.assertIn("Spaced en-dashes", w_emp)
+
+        # A-B7: HTML-commented `## References` does not wipe subsequent citations, acronyms, or spelling
+        cmt_refs = (
+            "## Results\n\nFinding A[1].\n\n"
+            "<!--\n## References\n1. Old ref\n-->\n\n"
+            "Finding B[2] analysed behavior with area under the curve (AUC).\n"
+        )
+        self.assertEqual(ci.parse_citations(cmt_refs), [1, 2])
+        self.assertIn("AUC", ci.extract_defined_acronyms(cmt_refs))
+        self.assertEqual(len(ci.check_hygiene(cmt_refs, cmt_refs)["mixed_uk_us_spelling"]), 0)
+        cmt_mix = cmt_refs + "We also analyzed behaviour.\n"
+        self.assertEqual(len(ci.check_hygiene(cmt_mix, cmt_mix)["mixed_uk_us_spelling"]), 2)
+
+        # A-B8, A-M1, A-m2: unspaced intervals `[0,100)` / `[1000,200]`, HTML `<sub>` before `<sup>`, ion charges, 3+-element `-fold`
+        self.assertEqual(set(an.extract_numbers_with_context("Scores lay in [0,100) and [1000,200].").keys()), {"0", "100", "1000", "200"})
+        self.assertEqual(set(an.extract_numbers_with_context("Fit gave R<sub>adj</sub><sup>2</sup> = 0.85, *R*<sub>adj</sub><sup>2</sup> = 0.90, Ca<sup>2+</sup>, and SO<sub>4</sub><sup>2−</sup>.").keys()), {"0.85", "0.90"})
+        self.assertEqual(ci._count_inline_numbers("*R*<sub>adj</sub><sup>2</sup> = 0.85 and Ca<sup>2+</sup>"), 1)
+        self.assertEqual(set(an.extract_numbers_with_context("Gains were 2.3-, 3.4-, and 4.5-fold.").keys()), {"2.3x", "3.4x", "4.5x"})
 
 
 if __name__ == "__main__":
