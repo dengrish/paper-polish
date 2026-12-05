@@ -1600,6 +1600,38 @@ class TestCheckIntegrity(unittest.TestCase):
             )
             self.assertEqual(r_strict.returncode, 1)
 
+            # 4. Cut-and-promote from `--old-supp` (removed from new `--supp`) is tagged `[from old supp]`
+            new_supp_f = td / "new_supp.md"
+            new_supp_f.write_text("## Supplementary Note 1\n\nSummary pointer only.\n")
+            r_cut = subprocess.run(
+                [
+                    sys.executable, str(AUDIT_SCRIPT), "--json",
+                    "--old", str(old_f), "--new", str(new_f),
+                    "--old-supp", str(supp_f), "--supp", str(new_supp_f),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_cut.returncode, 0, r_cut.stderr)
+            cut_added = {item["token"]: item for item in json.loads(r_cut.stdout)["conservation"]["added_or_mutated"]}
+            self.assertTrue(cut_added["77.4%"]["in_supp"])
+            self.assertTrue(cut_added["77.4%"]["from_old_supp"])
+            self.assertTrue(cut_added["68.4%"]["in_supp"])
+            self.assertTrue(cut_added["68.4%"]["from_old_supp"])
+            self.assertEqual(cut_added["68.4%"]["supp_higher_match"], "68.42%")
+            self.assertFalse(cut_added["99.9%"]["in_supp"])
+
+            r_cut_txt = subprocess.run(
+                [
+                    sys.executable, str(AUDIT_SCRIPT),
+                    "--old", str(old_f), "--new", str(new_f),
+                    "--old-supp", str(supp_f), "--supp", str(new_supp_f),
+                ],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_cut_txt.returncode, 0)
+            self.assertIn("[from old supp]", r_cut_txt.stdout)
+            self.assertIn("[from old supp (higher: 68.42%)]", r_cut_txt.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

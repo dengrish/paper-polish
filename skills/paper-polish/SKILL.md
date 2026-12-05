@@ -203,4 +203,5 @@ hunks to baseline), re-run Layer A, and re-check patched hunks in Layer B (max
 One table comparing **Baseline -> After Pass 1 -> Final**: chosen mode (`Standard`
 vs. `Focus`) and Pre-Flight scopes, body/full words, body parentheticals
 (content/total & per-sentence), inline numbers/sentence & crowded sections (`> 4.5`),
-max sentence (`>60w`), unique numeric tokens, and Layer A/B verdicts (fixes, reverts, Pass-5 fixes).
+max sentence (`>60w`), unique numeric tokens, Layer A/B verdicts (fixes, reverts,
+Pass-5 fixes), and any advisory figure-regeneration items from the Focus Plan.

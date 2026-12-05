@@ -819,10 +819,15 @@ def main() -> int:
         supp_rk_ctxs.setdefault(rk_s, []).extend(ctxs)
         supp_rk_counts[rk_s] += len(ctxs)
     old_supp_rk_counts: Counter[str] | None = None
+    old_supp_rk_ctxs: dict[str, list[str]] = {}
+    old_supp_round_index: dict[tuple[bool, str], list[tuple[str, Decimal, int]]] = {}
     if old_supp_nums is not None:
         old_supp_rk_counts = Counter()
         for t, ctxs in old_supp_nums.items():
-            old_supp_rk_counts[relaxed_key(t)] += len(ctxs)
+            rk_o = relaxed_key(t)
+            old_supp_rk_counts[rk_o] += len(ctxs)
+            old_supp_rk_ctxs.setdefault(rk_o, []).extend(ctxs)
+        old_supp_round_index = build_supp_rounding_index(set(old_supp_nums))
     supp_round_index = build_supp_rounding_index(set(supp_nums))
 
     removed_exact = sorted(set(old_nums) - set(new_nums))
@@ -871,18 +876,34 @@ def main() -> int:
         if rk not in old_relaxed:
             in_supp_exact = bool(supp_nums) and (tok in supp_nums or rk in supp_relaxed)
             hp_matches = [] if (in_supp_exact or not supp_round_index) else find_higher_precision_supp_matches(tok, supp_round_index)
-            in_supp = in_supp_exact or bool(hp_matches)
+            from_old_supp = False
+            in_old_exact = False
+            old_hp_matches: list[str] = []
+            if not in_supp_exact and not hp_matches and old_supp_nums is not None:
+                in_old_exact = tok in old_supp_nums or (old_supp_rk_counts is not None and rk in old_supp_rk_counts)
+                if not in_old_exact and old_supp_round_index:
+                    old_hp_matches = find_higher_precision_supp_matches(tok, old_supp_round_index)
+                from_old_supp = in_old_exact or bool(old_hp_matches)
+            in_supp = in_supp_exact or bool(hp_matches) or from_old_supp
             item = {
                 "token": tok,
                 "in_supp": in_supp,
                 "context": new_nums[tok][0],
             }
+            if from_old_supp:
+                item["from_old_supp"] = True
             if in_supp_exact:
                 item["supp_contexts"] = supp_rk_ctxs.get(rk, [])[:2]
             elif hp_matches:
                 item["supp_higher_match"] = hp_matches[0]
                 item["supp_higher_matches"] = hp_matches
                 item["supp_contexts"] = [supp_nums[m][0] for m in hp_matches[:2] if m in supp_nums]
+            elif in_old_exact:
+                item["supp_contexts"] = old_supp_rk_ctxs.get(rk, [])[:2]
+            elif old_hp_matches and old_supp_nums is not None:
+                item["supp_higher_match"] = old_hp_matches[0]
+                item["supp_higher_matches"] = old_hp_matches
+                item["supp_contexts"] = [old_supp_nums[m][0] for m in old_hp_matches[:2] if m in old_supp_nums]
             added_novel.append(item)
 
     partial_drops = find_partial_count_drops(
@@ -968,10 +989,11 @@ def main() -> int:
             print(f"    - {item['token']:14s} | ...{item['context']}...")
         print(f"Added/mutated in main (new): {c['added_or_mutated_count']}")
         for item in c["added_or_mutated"]:
+            src = "from old supp" if item.get("from_old_supp") else "in supp"
             if item.get("supp_higher_match"):
-                tag = f" [in supp (higher: {item['supp_higher_match']})]"
+                tag = f" [{src} (higher: {item['supp_higher_match']})]"
             elif item.get("in_supp"):
-                tag = " [in supp]"
+                tag = f" [{src}]"
             else:
                 tag = ""
             print(f"    + {item['token']:14s}{tag} | ...{item['context']}...")

@@ -100,8 +100,8 @@ When invoked standalone, **always measure density first** (via `../paper-polish/
    new earliest Main-Text occurrence, and do not strip shorthand/backticked
    symbols still referenced in Figure Legends. Keep inline citations attached
    and flag any citation-order shift introduced by cross-section swaps.
-4. **Idempotency.** Edit only on absolute density triggers (or subsection numeric
-   overload in `focus` mode)—never a percentage cut quota. Never relocate Rule-1
+4. **Idempotency.** Edit only on absolute density triggers (or an approved Focus
+   Plan in `focus` mode)—never a percentage cut quota. Never relocate Rule-1
    Keep numbers (all claims in standard mode; the 1–2 Core Headline Results per
    subsection in `focus` mode) just to shorten further; zero edits on a lean
    draft is success.
@@ -177,12 +177,12 @@ qualitative sentences pointing to the Supplement.
    impact), and wait for approval before editing. Save a baseline copy once
    edits are approved if untracked or git is dirty.
 2. **De-densify via surgical `edit_file` edits.** Work section by section through
-   Results (and Abstract/Discussion only if bloated), skipping legends,
-   `:::figure` divs, tables, and Methods unless explicitly approved in the plan.
-   In Standard mode, edit only triggered paragraphs; in Focus mode, execute the
-   approved per-section plan—never full-file `write_file`. Keep at most one
-   Supplement pointer per de-densified paragraph and track lifted values by
-   subsection.
+   Results (and Abstract/Discussion only if bloated or included in the approved
+   Focus Plan), skipping legends, `:::figure` divs, tables, and Methods unless
+   explicitly approved in the plan. In Standard mode, edit only triggered
+   paragraphs; in Focus mode, execute the approved per-section plan—never
+   full-file `write_file`. Keep at most one Supplement pointer per de-densified
+   paragraph and track lifted values by subsection.
 3. **Archive preserving sequential Note order.**
    - *Section-mapped Supplement (`Supplementary Notes 1..N`):* Check which lifted
      tokens already exist in Notes/Tables and append only missing values into the
