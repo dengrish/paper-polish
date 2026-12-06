@@ -2673,6 +2673,81 @@ class TestCheckIntegrity(unittest.TestCase):
         rec_en = ci.preflight_recommendations(ci.check_hygiene("## Results\n\nResult – caveat – held.\n", "## Results\n\nResult – caveat – held.\n"), has_supp=True)
         self.assertIn("scan body for structural tells on first polish", rec_en["pass3_humanizer"])
 
+    def test_v192_round8_fixes_and_edge_cases(self):
+        # B1: CommonMark underscore emphasis (`__84.7%__`, `_P < 0.001_`, `_0.0042_`, `_10 kb_–_20 kb_`) extracted while
+        # snake_case identifiers (`step_1`, `log_2`, `v1_2`, `1_000`, `gene_10_a`, `a__10`) stay excluded
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Accuracy reached __84.7%__ (_P < 0.001_), _0.0042_, _10 kb_–_20 kb_, __13.6–37.5%__.").keys()),
+            {"84.7%", "0.001", "0.0042", "10", "20", "13.6%", "37.5%"},
+        )
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Identifiers step_1, log_2, v1_2, 1_000, gene_10_a, a__10, 10_foo, 10__foo.").keys()),
+            set(),
+        )
+        self.assertEqual(ci._count_inline_numbers("We found _0.0042_ enrichment in _10 kb_ windows and step_1 log_2."), 2)
+
+        # B2: Spelled-out statistical intervals (`95% confidence interval [12, 18]`, `interquartile range [12, 18]`,
+        # `credible interval [12, 18]`, `prediction interval [12, 18]`) and `median (IQR) 45 [32, 58]` / `median, 45 [32, 58]`
+        b2_ok = (
+            "We observed 95% confidence interval [12, 18], interquartile range [14, 22], credible interval [5, 9], "
+            "prediction interval [20, 30], median (IQR) 45 [32, 58], and median, 45 [32, 58] [1]."
+        )
+        self.assertEqual(ci.parse_citations(b2_ok), [1])
+        b2_nums = an.extract_numbers_with_context(b2_ok)
+        for tok in ("12", "18", "14", "22", "5", "9", "20", "30", "45", "32", "58"):
+            self.assertIn(tok, b2_nums)
+        # Host range stays citation
+        self.assertEqual(ci.parse_citations("Phage host range [1, 2] and broad range [3, 4]."), [1, 2, 3, 4])
+
+        # B3: LaTeX braced-unit ranges never flip the upper bound's sign to negative
+        self.assertEqual(
+            set(an.extract_numbers_with_context(r"$10\text{ kb}–20\text{ kb}$, $10\,\mathrm{ms}-20\,\mathrm{ms}$, $10^{\circ}\text{C}–20^{\circ}\text{C}$, $10^{3}\text{ bp}–10^{5}\text{ bp}$").keys()),
+            {"10", "20", "1e3", "1e5"},
+        )
+
+        # B4: Unambiguous `S\d+` / non-unit panels (`2b`), general transitive verbs + determiners, `-ly` adverbs + verbs, `each`/`not`
+        for s, exp in [
+            ("Figs. 1 and 2 characterize the results.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1 and 2 clearly show the results.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1 and 2 each report accuracy.", {"Fig. 1", "Fig. 2"}),
+            ("Supplementary Figs. S1 and S2 contrast the replicates.", {"Supplementary Fig. 1", "Supplementary Fig. 2"}),
+            ("Fig. 1a and 2b characterize the distribution.", {"Fig. 1", "Fig. 2"}),
+            ("Supplementary Tables 1–3 and 5–7 benchmark this.", {"Supplementary Table 1", "Supplementary Table 2", "Supplementary Table 3", "Supplementary Table 5", "Supplementary Table 6", "Supplementary Table 7"}),
+            ("Analysis of Supplementary Tables 1 and 2 details the cohorts.", {"Supplementary Table 1", "Supplementary Table 2"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+            self.assertEqual(an.extract_numbers_with_context(s), {}, msg=s)
+        # Ambiguous plural noun after count still rejected
+        self.assertEqual(ci.extract_xref_bases("Tables 1 and 5 details were omitted; Tables 1–2, and 3 negative controls were excluded."), {"Table 1", "Table 2"})
+
+        # B5: Nested backticks inside LaTeX math merge cleanly so `bisect_right` never strips brackets inside math
+        nested_m = r"$$\text{``low'' vs ``high'' over } [1, 2]$$ and $f(\text{``a''}, \text{``b''}) [3, 4]$ [5]."
+        self.assertEqual(ci.parse_citations(nested_m), [5])
+        nested_nums = an.extract_numbers_with_context(nested_m)
+        for tok in ("1", "2", "3", "4"):
+            self.assertIn(tok, nested_nums)
+
+        # M1: All inline-code call sites in `check_integrity.py` honor multi-backtick spans and escaped `\``
+        self.assertEqual(ci.extract_xref_bases("We ran ``a`b`` in Fig. 1 and ``c`d`` in Fig. 2."), {"Fig. 1", "Fig. 2"})
+        self.assertEqual(ci.extract_xref_bases(r"We escaped \` before Fig. 1 and ran `code` in Fig. 2."), {"Fig. 1", "Fig. 2"})
+        self.assertEqual(ci.count_em_dashes_prose(r"We escaped \` before — and ran `code`."), (1, [1]))
+
+        # M2: `PVAL_RE` matches `_P_ < 0.05`, `<i>P</i> = 0.001`, `<em>p</em> < 0.05`, and `*P<sub>adj</sub>* < 0.05`
+        p_s = "Significance held (_P_ = 0.001, _p_ < 0.05, <i>P</i> = 0.001, <em>p</em> < 0.05, *P<sub>adj</sub>* < 0.05)."
+        self.assertEqual(len(ci.PVAL_RE.findall(p_s)), 5)
+
+        # m1..m4: Line-anchored ``` fence, bare URL / snake_case xref exclusion, bold lead-in sentence split, `` `foo\`` `` & `$50+$x$`
+        mid_fence = '```python\nsep = "```"\n```\n\nReal prose 42.5% [1] (Fig. 1).\n'
+        self.assertEqual(ci.parse_citations(mid_fence), [1])
+        self.assertEqual(ci.extract_xref_bases(mid_fence), {"Fig. 1"})
+        self.assertEqual(set(an.extract_numbers_with_context(mid_fence).keys()), {"42.5%"})
+        self.assertEqual(ci.extract_xref_bases("See https://example.org/Fig1.png and Table2_summary.tsv (Fig. 3)."), {"Fig. 3"})
+        bold_lead = "**Lead-in heading.** Next sentence follows cleanly."
+        self.assertEqual(ci.split_sentences(bold_lead), ["**Lead-in heading.**", "Next sentence follows cleanly."])
+        self.assertEqual(an.split_sentences(bold_lead), ci.split_sentences(bold_lead))
+        self.assertEqual(ci._inline_code_spans(r"`foo\``"), [])
+        self.assertEqual(ci.find_unbalanced_markup("Cost was $50+$x$ ($P < 0.01$).\n"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
