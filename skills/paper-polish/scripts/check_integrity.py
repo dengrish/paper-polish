@@ -51,15 +51,21 @@ _HR_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
 CITE_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 
 # Cross-references (singular & plural, incl. Extended Data, S-prefixed labels, subpanel lists, Oxford commas).
-# `_XCOMMA_FOLLOW` prevents bare comma-clauses (`Tables 1–2, 10g was administered`, `Figs. 1–2, 15 catalysts`) from chaining.
-# `_XAND_GUARD` rejects quantifier/unit continuations after `and` (`and 20 cohorts`, `and 20 galaxies`, `and 20x coverage`) without a closed verb allowlist.
+# `_XCOMMA_FOLLOW` and the strict allowlist `_XAND_FOLLOW` / `_XAND_PUNCT_ONLY` prevent coordinate clauses
+# (`Tables 1–2, and 3 negative controls`, `Figs. 1–2, and 5/12 samples`, `Tables 1–2, 5–10%`) from chaining.
 _XWS = r"(?:[ \t]+|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _XWS_OPT = r"(?:[ \t]*|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
-_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
-_XID_PANEL = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])"
-_XITEM_PANEL = rf"{_XID_PANEL}(?:[ \t]*[–\-][ \t]*{_XID_PANEL})?"
-_XID = rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])|(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z]))"
-_XITEM = rf"{_XID}(?:[ \t]*[–\-][ \t]*{_XID})?"
+_SUBPANEL_SEP = (
+    r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z]"
+    r"(?![A-Za-z0-9_^⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉\*]|</?(?:sup|sub)\b|\s*[=<>≤≥≈~]))"
+)
+_XID_PANEL = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|/\d|-(?!S\d)[A-Za-z])"
+_XITEM_PANEL = rf"{_XID_PANEL}(?:[ \t]*[–\-][ \t]*{_XID_PANEL}|(?![ \t]*[–\-][ \t]*(?:S?\d|[−\-+]?(?:\d|\.\d))))"
+_XID = (
+    rf"S?\d+(?:[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|/\d|-(?!S\d)[A-Za-z])"
+    r"|(?![0-9A-Za-z%×]|\.\d|,\d{3}(?!\d)|/\d|-(?!S\d)[A-Za-z]))"
+)
+_XITEM = rf"{_XID}(?:[ \t]*[–\-][ \t]*{_XID}|(?![ \t]*[–\-][ \t]*(?:S?\d|[−\-+]?(?:\d|\.\d))))"
 _XCOMMA_FOLLOW = (
     r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|$"
     r"|\r?\n(?=[ \t]*(?:\r?\n|$|[,.;:\)\]\[\*—–\"”'’?!]|\band\b|\bor\b))"
@@ -69,37 +75,75 @@ _XCOMMA_FOLLOW = (
     r"|\bin\b(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main)|Supplement|Methods)\b)))"
 )
 _XAND_VERBS = (
-    r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
-    r"|does|has|shows|confirms|reveals|demonstrates|indicates|suggests|illustrates|summarizes|summarises|compares"
-    r"|provides|presents|contains|includes|captures|depicts|quantifies|establishes|validates|verifies|explains"
-    r"|describes|reproduces|corroborates|refutes|falsifies|evaluates|assesses|examines|explores|identifies|detects"
-    r"|separates|distinguishes|resolves|reconciles|connects|remains|holds|persists|differs|varies|exceeds|outperforms"
-    r"|requires|allows|enables|produces|generates|represents|reflects|implies|proves|makes|takes|applies|combines"
-    r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
-    r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
-    r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
-    r"|yields|reports|lists|tracks|spans|supports|matches|plots|maps|ranks|tests|tabulates|documents"
-    r"|highlights|uncovers|clarifies|displays|motivates"
+    r"show|shows|showed|shown|confirm|confirms|confirmed|reveal|reveals|revealed"
+    r"|demonstrate|demonstrates|demonstrated|indicate|indicates|indicated|suggest|suggests|suggested"
+    r"|illustrate|illustrates|illustrated|summarize|summarizes|summarized|summarise|summarises|summarised"
+    r"|compare|compares|compared|provide|provides|provided|present|presents|presented"
+    r"|contain|contains|contained|include|includes|included|capture|captures|captured"
+    r"|depict|depicts|depicted|quantify|quantifies|quantified|establish|establishes|established"
+    r"|validate|validates|validated|verify|verifies|verified|explain|explains|explained"
+    r"|describe|describes|described|reproduce|reproduces|reproduced|corroborate|corroborates|corroborated"
+    r"|refute|refutes|refuted|falsify|falsifies|falsified|evaluate|evaluates|evaluated"
+    r"|assess|assesses|assessed|examine|examines|examined|explore|explores|explored"
+    r"|identify|identifies|identified|detect|detects|detected|separate|separates|separated"
+    r"|distinguish|distinguishes|distinguished|resolve|resolves|resolved|reconcile|reconciles|reconciled"
+    r"|connect|connects|connected|remain|remains|remained|hold|holds|held|persist|persists|persisted"
+    r"|differ|differs|differed|vary|varies|varied|exceed|exceeds|exceeded|outperform|outperforms|outperformed"
+    r"|require|requires|required|allow|allows|allowed|enable|enables|enabled|produce|produces|produced"
+    r"|generate|generates|generated|represent|represents|represented|reflect|reflects|reflected"
+    r"|imply|implies|implied|prove|proves|proved|report|reports|reported|list|lists|listed"
+    r"|track|tracks|tracked|span|spans|spanned|support|supports|supported|match|matches|matched"
+    r"|plot|plots|plotted|map|maps|mapped|rank|ranks|ranked|test|tests|tested|tabulate|tabulates|tabulated"
+    r"|document|documents|documented|highlight|highlights|highlighted|uncover|uncovers|uncovered"
+    r"|clarify|clarifies|clarified|display|displays|displayed|motivate|motivates|motivated"
+    r"|yield|yields|yielded|give|gives|gave|detail|detailed|outline|outlines|outlined"
+    r"|compile|compiles|compiled|catalog|catalogs|catalogue|catalogues|aggregate|aggregates"
+    r"|use|used|employ|employs|employed|measure|measured|estimate|estimated|compute|computes|computed"
+    r"|calculate|calculates|calculated|combine|combines|combined|integrate|integrates|integrated"
+    r"|stratify|stratifies|stratified|apply|applies|applied|align|aligns|aligned|agree|agrees|agreed"
+    r"|diverge|diverges|diverged|converge|converges|converged|cover|covered|feature|featured"
+    r"|restrict|restricts|restricted|reinforce|reinforces|reinforced|underscore|underscores|underscored"
+    r"|extend|extends|complement|complements|address|addresses|exclude|excludes|omit|omits"
+    r"|follow|follows|precede|precedes|underlie|underlies|correspond|corresponds|relate|relates"
+    r"|reduce|reduces|improve|improves|strengthen|strengthens|weaken|weakens|depend|depends|rely|relies"
+    r"|become|becomes|appear|appears|seem|seems|tend|tends|fail|fails|lack|lacks|avoid|avoids"
+    r"|prevent|prevents|constrain|constrains|define|defines|determine|determines|govern|governs"
+    r"|mediate|mediates|predict|predicts|recover|recovers|retain|retains|preserve|preserves"
+    r"|maintain|maintains|achieve|achieves"
 )
-_XAND_ADJ = (
-    r"independent|additional|extra|total|distinct|other|more|new|separate"
-    r"|bacterial|viral|phage|human|clinical|mouse|murine|animal|patient|genomic|microbial|environmental"
-    r"|biological|experimental|synthetic|wild-type|matched|paired|unpaired|held-out|external|internal"
-    r"|unique|complete|clean|valid|verified|primary|secondary|control|wild|native|known|novel|random|global|local|public|raw|filtered|non-redundant"
+_XAND_FOLLOW_WORD = (
+    rf"(?:{_XAND_VERBS}|and|or|is|are|was|were|have|has|had|do|does|did|can|could|may|might|will|would|should|must"
+    r"|that|which|where|when|while|whereas|respectively|separately|jointly|together|alone|also|still|further|specifically|collectively"
+    r"|in(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main|text|paper|manuscript|study)|Supplement|Methods)\b)"
+    r"|for(?=\s+(?:details|comparison|summary|overview|full|extended|additional|complete|all)\b)"
+    r"|of(?=\s+(?:our|this|these|the\s+(?:study|paper|manuscript|text|article|work|supplement|supplementary|appendix|main|present|current))\b)"
+    r"|from(?=\s+(?:our|this|the\s+(?:Supplement|Supplementary|Appendix|Methods|main|study|paper))\b))\b"
 )
-_XAND_IRREG_PLURALS = (
-    r"mice|rats|taxa|loci|foci|bacteria|fungi|archaea|criteria|phenomena|spectra|data|people|children|women|men|percent|per\s+cent"
+_XAND_TITLE_WORD = (
+    r"(?<!\d[kMBghdmsLVKxX])[ \t]+(?:Overview|Summary|Comparison|Analysis|Details|Legends?|Captions?|Results|Methods|Data|Notes?|Tables?|Figs?\.?|Figures?|Supplementary|Extended)\b"
 )
-_XAND_GUARD = (
-    r"(?!\s*(?:°[CF]?|Å|Ω)"
-    r"|\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
-    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|aa|nt|pp|"
-    rf"thousand|million|billion|of\s+which|out\s+of|{_XAND_IRREG_PLURALS})\b"
-    rf"|(?:(?:{_XAND_ADJ})\s+){{0,2}}"
-    rf"(?!(?:{_XAND_VERBS})\b)"
-    r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
-    r"|(?<=\d[xX])\s+[a-z]"
-    r"|(?<=\d[kMBghdmsLVKxX])\s+(?:[A-Z][a-z]?(?:[A-Z0-9]|l\b)|post-|pre-|per\b))"
+_XAND_PUNCT = r"(?:[,.;:\)\]\[\*_—–\"”'’?!]|$|\((?![\d±−\-+]|n\s*=))"
+_XAND_FOLLOW = (
+    rf"(?=[ \t]*{_XAND_PUNCT}"
+    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XAND_PUNCT}|{_XAND_FOLLOW_WORD}))"
+    rf"|[ \t]+{_XAND_FOLLOW_WORD}"
+    rf"|{_XAND_TITLE_WORD})"
+)
+_XAND_PUNCT_ONLY = (
+    rf"(?=[ \t]*{_XAND_PUNCT}"
+    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XAND_PUNCT})))"
+)
+_XPLURAL_TAIL = (
+    rf"(?:(?:{_XWS_OPT},{_XWS_OPT}{_XITEM}{_XCOMMA_FOLLOW})+"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM}{_XAND_FOLLOW})?"
+    rf"|{_XWS_OPT}\band\b{_XWS}{_XITEM}{_XAND_FOLLOW}"
+    rf"|{_XWS_OPT},{_XWS_OPT}and\b{_XWS}{_XITEM}{_XAND_PUNCT_ONLY})?"
+)
+_XSINGULAR_FIG_TAIL = (
+    rf"(?:(?:{_XWS_OPT},{_XWS_OPT}{_XITEM_PANEL}{_XCOMMA_FOLLOW})+"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM_PANEL}{_XAND_FOLLOW})?"
+    rf"|{_XWS_OPT}\band\b{_XWS}{_XITEM_PANEL}{_XAND_FOLLOW}"
+    rf"|{_XWS_OPT},{_XWS_OPT}and\b{_XWS}{_XITEM_PANEL}{_XAND_PUNCT_ONLY})?"
 )
 XREF_PLURAL_RE = re.compile(
     r"\b("
@@ -108,7 +152,7 @@ XREF_PLURAL_RE = re.compile(
     rf"|Supp\.?{_XWS_OPT}(?:Figs\.?|Figures|Tables|Notes)"
     r"|Figs\.?|Figures|Tables"
     rf"){_XWS_OPT}"
-    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XITEM}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM}{_XAND_GUARD})?)"
+    rf"({_XITEM}{_XPLURAL_TAIL})"
 )
 XREF_SINGULAR_RE = re.compile(
     r"\b(?:"
@@ -118,7 +162,7 @@ XREF_SINGULAR_RE = re.compile(
     rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure)"
     r"|Fig\.?|Figure"
     rf"){_XWS_OPT}"
-    rf"({_XITEM}(?:{_XWS_OPT},{_XWS_OPT}{_XITEM_PANEL}{_XCOMMA_FOLLOW})*(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_XITEM_PANEL}{_XAND_GUARD})?)"
+    rf"({_XITEM}{_XSINGULAR_FIG_TAIL})"
     r"|("
     rf"Extended{_XWS}Data{_XWS}Table"
     rf"|Supplementary{_XWS}(?:Table|Note)"
@@ -135,7 +179,7 @@ ACR_DEF_RE = re.compile(
 )
 
 PVAL_RE = re.compile(
-    r"(?:\*[Pp]\*|(?<![</])\b[Pp])(?:_(?:\{[A-Za-z0-9\-]+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\s*(?:[=>≤≥]|<(?![A-Za-z/]))"
+    r"(?:\*[Pp]\*|(?<![</])\b[Pp])(?:_(?:\{(?:[^{}\n]|\{[^{}\n]*\})+\}|[A-Za-z0-9\-]+)|<sub>[^<\n]+</sub>)?\$?\s*(?:[=>≤≥]|<(?![A-Za-z/]))"
 )
 
 _POST_METHODS_NON_NARRATIVE_BODY = (
@@ -374,25 +418,19 @@ def iter_paragraphs(
         if not s:
             flush()
             continue
-        if s == "$$":
+        dd_count = _count_display_math_delims(s)
+        if in_display_math:
             if not (body_only and skip_level is not None):
-                if not buf:
-                    start_line = idx
                 buf.append(s)
-            in_display_math = not in_display_math
+            if dd_count % 2 == 1:
+                in_display_math = False
             continue
-        if not in_display_math and s.startswith("$$") and s.count("$$") == 1:
+        if dd_count % 2 == 1 and not s.startswith("|"):
             if not (body_only and skip_level is not None):
                 if not buf:
                     start_line = idx
                 buf.append(s)
             in_display_math = True
-            continue
-        if in_display_math:
-            if not (body_only and skip_level is not None):
-                buf.append(s)
-            if s.endswith("$$") and s.count("$$") == 1:
-                in_display_math = False
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:
@@ -506,26 +544,25 @@ def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int]
             )
             if m_prev and endpoints[0] <= float(m_prev.group(1)) <= endpoints[1]:
                 pre_num = before[:m_prev.start()]
-                if (
-                    m_prev.group(2) == "%"
-                    or "." in m_prev.group(1)
-                    or m_prev.group(1).startswith("-")
-                    or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\*{0,2}\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                if re.search(
+                    r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD|interval|range)\*{0,2}(?:\s+[A-Za-z\-]+){0,3}\s*(?:[=:~]\s*)?$",
+                    pre_num,
+                    re.IGNORECASE,
                 ):
                     return None
     return expanded
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, math brackets (`$x \\in [1, 10]$`, `$[1,2]\\times[3,4]$`, `$$A=[1,2]$$`), `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
-    math_spans = _math_spans(text)
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping inline code, math brackets, `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
+    protected_spans = _code_and_math_spans(text)
 
     def repl(m: re.Match) -> str:
         pos = m.start()
-        for ds, de in math_spans:
+        for ds, de in protected_spans:
             if ds <= pos < de:
                 return m.group(0)
-        before = text[max(0, m.start() - 45):m.start()]
+        before = text[max(0, m.start() - 60):m.start()]
         after = text[m.end():m.end() + 2]
         return "" if _parse_valid_cite_group(m.group(1), before, after) is not None else m.group(0)
     return CITE_GROUP_RE.sub(repl, text)
@@ -550,7 +587,7 @@ def split_sentences(line: str) -> list[str]:
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw = [
         s.strip()
-        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω]|[a-z]{1,3}[A-Z])", sent_text)
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω$]|[a-z]{1,3}[A-Z])", sent_text)
         if s.strip()
     ]
     return [s.replace("<DOT>", ".") for s in raw]
@@ -756,10 +793,17 @@ def parse_citations(text: str) -> list[int]:
     full_no_code = CODE_FENCE_RE.sub(" ", strip_yaml_frontmatter(text))
     defined_ref_links = set(MD_REF_DEF_RE.findall(full_no_code))
     body_text = strip_references_section(strip_yaml_frontmatter(text))
-    clean = INLINE_CODE_RE.sub(
-        lambda m: m.group(0).replace("[", " ").replace("]", " ").replace("$", " "),
-        strip_non_prose(body_text),
-    )
+    raw_clean = strip_non_prose(body_text)
+    c_spans = _inline_code_spans(raw_clean)
+    if c_spans:
+        buf = list(raw_clean)
+        for cs, ce in c_spans:
+            for k in range(cs, ce):
+                if buf[k] in "[]$":
+                    buf[k] = " "
+        clean = "".join(buf)
+    else:
+        clean = raw_clean
     clean = re.sub(r"\$\$[\s\S]+?\$\$", " ", clean)
     clean = _strip_inline_math_and_currency(clean)
     if defined_ref_links:
@@ -770,7 +814,7 @@ def parse_citations(text: str) -> list[int]:
         )
     out: list[int] = []
     for m in CITE_GROUP_RE.finditer(clean):
-        before = clean[max(0, m.start() - 45):m.start()]
+        before = clean[max(0, m.start() - 60):m.start()]
         after = clean[m.end():m.end() + 2]
         expanded = _parse_valid_cite_group(m.group(1), before, after)
         if expanded is not None:
@@ -1170,7 +1214,15 @@ def check_xrefs(
         | (old_bases - new_bases)
     )
     if old_supp_is_new:
-        old_missing: list[str] = []
+        new_supp_defined = _extract_defined_supp_targets_from_source(supp_text) if supp_text is not None else set()
+        defined_families = {
+            fam for fam in ("Supplementary Table", "Supplementary Note", "Supplementary Fig.")
+            if any(lbl.startswith(fam) for lbl in new_supp_defined)
+        }
+        old_missing = [
+            lbl for lbl in find_missing_supp_targets(old_bases, supp_text)
+            if not any(lbl.startswith(fam) for fam in defined_families)
+        ]
         old_had_figs = False
     else:
         old_supp_ref = old_supp_text if old_supp_text is not None else supp_text
@@ -1409,12 +1461,14 @@ def check_acronyms(old_text: str, new_text: str) -> dict:
         if re.search(rf"(?<![A-Za-z0-9_])(?:{'|'.join(pat_parts)})(?![A-Za-z0-9_])", new_clean):
             lost_definitions.append(acr)
 
+    old_used_before = find_used_before_defined(old_text, old_defs)
     used_before = find_used_before_defined(new_text, new_defs)
 
     return {
         "old_defined_count": len(old_defs),
         "new_defined_count": len(new_defs),
         "lost_definitions_still_used": lost_definitions,
+        "old_used_before_defined": old_used_before,
         "used_before_defined": used_before,
     }
 
@@ -1514,9 +1568,84 @@ _CURRENCY_AT_RE = re.compile(
 )
 _CURRENCY_PREV_OK_RE = re.compile(r"(?:^|[\s(\[—–\-+/≈~\"“'‘\*:<>≤≥]|(?:US|USD|CA|CAD|AU|AUD|NZ|HK|SG))$")
 _MATH_BARE_FUNCS = frozenset({
-    "sqrt", "sinh", "cosh", "tanh", "asin", "acos", "atan", "sign", "norm", "rank",
-    "mean", "corr", "prob", "logit", "expit", "atan2", "argmax", "argmin", "softmax", "sigmoid",
+    "sqrt", "log", "ln", "exp", "sin", "cos", "tan", "csc", "sec", "cot",
+    "sinh", "cosh", "tanh", "asin", "acos", "atan", "atan2", "min", "max", "abs",
+    "sign", "sgn", "norm", "rank", "mean", "var", "cov", "std", "corr", "prob",
+    "logit", "expit", "argmax", "argmin", "softmax", "sigmoid", "inf", "sup", "lim",
+    "mod", "det", "dim", "deg", "gcd", "arg", "tr",
 })
+_UNESCAPED_DOLLAR2_RE = re.compile(r"(?<!\\)(?:\\\\)*\$\$")
+
+
+def _inline_code_spans(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping (start, end) spans of single-line CommonMark inline code spans in strict O(N) time."""
+    if "`" not in text:
+        return []
+    spans: list[tuple[int, int]] = []
+    runs_by_len: dict[int, list[tuple[int, int]]] = {}
+    all_runs: list[tuple[int, int, int, bool]] = []
+
+    def _flush_line() -> None:
+        if not all_runs:
+            return
+        pos_idx: dict[int, int] = {k: 0 for k in runs_by_len}
+        cursor = -1
+        for rs, _, rlen, escaped in all_runs:
+            if rs < cursor or escaped:
+                continue
+            lst = runs_by_len[rlen]
+            p = pos_idx[rlen]
+            while p < len(lst) and lst[p][0] <= rs:
+                p += 1
+            pos_idx[rlen] = p
+            if p < len(lst):
+                _, ce = lst[p]
+                spans.append((rs, ce))
+                cursor = ce
+                pos_idx[rlen] = p + 1
+        runs_by_len.clear()
+        all_runs.clear()
+
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            _flush_line()
+            i += 1
+            continue
+        if ch == "`":
+            bs = 0
+            b = i - 1
+            while b >= 0 and text[b] == "\\":
+                bs += 1
+                b -= 1
+            escaped = (bs % 2 == 1)
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            rlen = j - i
+            runs_by_len.setdefault(rlen, []).append((i, j))
+            all_runs.append((i, j, rlen, escaped))
+            i = j
+            continue
+        i += 1
+    _flush_line()
+    return spans
+
+
+def _count_display_math_delims(s: str) -> int:
+    """Count unescaped `$$` display-math delimiters on one line outside inline code spans."""
+    if "$$" not in s:
+        return 0
+    spans = _inline_code_spans(s)
+    if spans:
+        buf = list(s)
+        for cs, ce in spans:
+            for k in range(cs, ce):
+                buf[k] = " "
+        s = "".join(buf)
+    return len(_UNESCAPED_DOLLAR2_RE.findall(s))
 
 
 def _math_delims_balanced(inner: str) -> bool:
@@ -1548,11 +1677,15 @@ def _looks_like_currency_prose(inner: str) -> bool:
     return len(words) >= 2 or any(len(w) >= 4 for w in words)
 
 
-def _math_spans(text: str) -> list[tuple[int, int]]:
-    """Return non-overlapping (start, end) spans for display `$$...$$` and inline `$...$` math (ignoring inline code and currency)."""
-    masked = re.sub(r"`[^`\n]+`", lambda m: " " * len(m.group(0)), text)
-    spans: list[tuple[int, int]] = []
-    buf = list(masked)
+def _code_and_math_spans(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping (start, end) spans for inline code, display `$$...$$`, and inline `$...$` math (ignoring currency)."""
+    spans: list[tuple[int, int]] = _inline_code_spans(text)
+    buf = list(text)
+    for cs, ce in spans:
+        for k in range(cs, ce):
+            if buf[k] != "\n":
+                buf[k] = " "
+    masked = "".join(buf)
     for dm in re.finditer(r"\$\$[\s\S]+?\$\$", masked):
         spans.append((dm.start(), dm.end()))
         for k in range(dm.start(), dm.end()):
@@ -1584,7 +1717,7 @@ def _math_spans(text: str) -> list[tuple[int, int]]:
                     and not inner[-1].isspace()
                     and _math_delims_balanced(inner)
                     and not (starts_digit and next_is_digit)
-                    and not (starts_digit and inner[-1] in "—–,;:/")
+                    and not (starts_digit and inner[-1] in "—–,;:/|")
                     and not (starts_digit and _looks_like_currency_prose(inner))
                 ):
                     spans.append((i, j + 1))
@@ -1628,7 +1761,7 @@ def _strip_inline_math_and_currency(s: str) -> str:
                     and not inner[-1].isspace()
                     and _math_delims_balanced(inner)
                     and not (starts_digit and next_is_digit)
-                    and not (starts_digit and inner[-1] in "—–,;:/")
+                    and not (starts_digit and inner[-1] in "—–,;:/|")
                     and not (starts_digit and _looks_like_currency_prose(inner))
                 )
                 if is_math:
@@ -1735,19 +1868,20 @@ def _iter_gfm_tables(text: str) -> list[tuple[tuple[int, str], tuple[int, str], 
             flush_tbl()
             pending_header = None
             continue
-        if s == "$$":
-            in_display_math = not in_display_math
+        if not s:
+            in_display_math = False
             flush_tbl()
             pending_header = None
             continue
-        if not in_display_math and s.startswith("$$") and s.count("$$") == 1:
+        dd_count = _count_display_math_delims(s)
+        if in_display_math:
+            if dd_count % 2 == 1:
+                in_display_math = False
+            continue
+        if dd_count % 2 == 1 and not s.startswith("|"):
             in_display_math = True
             flush_tbl()
             pending_header = None
-            continue
-        if in_display_math:
-            if s.endswith("$$") and s.count("$$") == 1:
-                in_display_math = False
             continue
         if cur_header is None:
             if pending_header is not None and _GFM_SEP_RE.match(s):
@@ -2149,14 +2283,21 @@ def preflight_recommendations(hyg: dict, has_supp: bool) -> dict:
         p2 = "SURGICAL (draft appears mechanically clean; fix only concrete defects & cross-doc consistency; zero lateral rewrites)"
 
     body_em = hyg.get("em_dashes_body_new", hyg["em_dashes_new"])
-    if body_em > 0 or len(hyg["ai_tell_hits"]) >= 3:
-        p3 = f"FULL ({body_em} body em-dashes, {len(hyg['ai_tell_hits'])} AI-tell hits)"
-    elif len(hyg["ai_tell_hits"]) > 0:
-        p3 = f"SURGICAL ({len(hyg['ai_tell_hits'])} AI-tell hit(s); touch only flagged lines)"
+    body_spaced_en = hyg.get("spaced_en_dashes_body", 0)
+    if body_em > 0 or body_spaced_en >= 3 or len(hyg["ai_tell_hits"]) >= 3:
+        en_note = f", {body_spaced_en} spaced en-dashes" if body_spaced_en > 0 else ""
+        p3 = f"FULL ({body_em} body em-dashes{en_note}, {len(hyg['ai_tell_hits'])} AI-tell hits)"
+    elif body_spaced_en > 0 or len(hyg["ai_tell_hits"]) > 0:
+        parts = []
+        if body_spaced_en > 0:
+            parts.append(f"{body_spaced_en} spaced en-dash(es)")
+        if hyg["ai_tell_hits"]:
+            parts.append(f"{len(hyg['ai_tell_hits'])} AI-tell hit(s)")
+        p3 = f"SURGICAL ({', '.join(parts)}; touch only flagged lines)"
     else:
         non_body_em = hyg["em_dashes_new"] - body_em
         nb_note = f"; {non_body_em} in Methods/Legends" if non_body_em > 0 else ""
-        p3 = f"SURGICAL_OR_SKIP (0 body em-dashes{nb_note}, 0 regex AI-tell hits; scan body for structural tells on first polish, or touched paragraphs only on repeat runs)"
+        p3 = f"SURGICAL_OR_SKIP (0 body em/spaced-en dashes{nb_note}, 0 regex AI-tell hits; scan body for structural tells on first polish, or touched paragraphs only on repeat runs)"
 
     crowded = d.get("crowded_sections", [])
     if d.get("numbers_per_sentence", 0.0) > 4.5 or crowded:
@@ -2308,8 +2449,15 @@ def main() -> int:
         warnings.append(f"Acronyms defined in baseline but possibly undefined in final (advisory — verify in Layer B): {acros['lost_definitions_still_used']}")
 
     if acros["used_before_defined"]:
-        ubd = acros["used_before_defined"] if args.show_all else acros["used_before_defined"][:8]
-        warnings.append(f"Acronyms used bare before earliest definition: {ubd}")
+        old_ubd_acrs = {x["acronym"] for x in acros.get("old_used_before_defined", [])}
+        new_ubd_only = [x for x in acros["used_before_defined"] if x["acronym"] not in old_ubd_acrs]
+        if args.preflight or not new_ubd_only:
+            ubd = acros["used_before_defined"] if args.show_all else acros["used_before_defined"][:8]
+            tag = " (pre-existing)" if not args.preflight else ""
+            warnings.append(f"Acronyms used bare before earliest definition{tag}: {ubd}")
+        else:
+            ubd = new_ubd_only if args.show_all else new_ubd_only[:8]
+            warnings.append(f"Acronyms used bare before earliest definition (advisory — verify in Layer B): {ubd}")
     if hyg["em_dashes_new"] > 0:
         non_body_em = hyg["em_dashes_new"] - hyg["em_dashes_body_new"]
         em_detail = f"{hyg['em_dashes_new']} total; {hyg['em_dashes_body_new']} body, {non_body_em} Methods/Legends" if non_body_em > 0 else f"{hyg['em_dashes_new']}"
@@ -2378,7 +2526,9 @@ def main() -> int:
             if (hyg["em_dashes_body_old"] != hyg["em_dashes_old"] or hyg["em_dashes_body_new"] != hyg["em_dashes_new"])
             else ""
         )
+        spaced_en_note = f" | spaced en-dashes={hyg['spaced_en_dashes_body']}" if hyg["spaced_en_dashes_body"] > 0 else ""
         print(f"Hygiene:    em-dashes {hyg['em_dashes_old']} -> {hyg['em_dashes_new']}{em_body_note}"
+              f"{spaced_en_note}"
               f" | mixed UK/US={len(hyg['mixed_uk_us_spelling'])}"
               f" | AI tells={len(hyg['ai_tell_hits'])}"
               f" | unbalanced={len(hyg['markup_unbalanced'])}")

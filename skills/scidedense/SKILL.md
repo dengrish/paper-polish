@@ -23,7 +23,7 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
 ## Modes: Standard vs. Focus (Story-First Section Refocusing)
 
 When invoked standalone, measure density first (via
-`../paper-polish/scripts/check_integrity.py --preflight` when available, or a
+`../paper-polish/scripts/check_integrity.py --preflight --new "<draft_path>"` when available, or a
 section count), show the metrics + recommendation, and prompt the user to choose
 before editing (skip only if they named `standard` or `focus` upfront):
 
@@ -65,7 +65,7 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
 
 ## Procedure
 
-1. **Discover companions, triage & confirm mode/plan.** Scan `<draft_dir>`, any `supplement*`/`si` subfolder, and sibling/parent `scripts/`/`src/` folders for Supplements, `FIGURE_SPEC.md`/legends, and any `verify_*.py` locks. Run density triage, confirm `Standard` vs. `Focus` (presenting the per-section Focus Plan above for approval in Focus mode), and snapshot baselines once approved (`SD_TMP=$(mktemp -d /tmp/scidedense.XXXXXX)`; copy `<draft_path>` to `"$SD_TMP/baseline_draft.md"` and each pre-existing Supplement to `"$SD_TMP/baseline_supp/01_<basename>"`, substituting `"$SD_TMP"` for `<run_tmp>` below and removing it only after a clean audit).
+1. **Discover companions, triage & confirm mode/plan.** Scan `<draft_dir>`, any `supplement*`/`si` subfolder, and sibling/parent `scripts/`/`src/` folders for Supplements, `FIGURE_SPEC.md`/legends, and any `verify_*.py` locks. Run density triage, confirm `Standard` vs. `Focus` (presenting the per-section Focus Plan above for approval in Focus mode), and snapshot baselines once approved (standalone only—under `paper-polish`, reuse its `<run_tmp>` and defer cleanup to Pass 4: `SD_TMP=$(mktemp -d /tmp/scidedense.XXXXXX)`; copy `<draft_path>` to `"$SD_TMP/baseline_draft.md"` and each pre-existing Supplement to `"$SD_TMP/baseline_supp/01_<basename>"`, substituting `"$SD_TMP"` for `<run_tmp>` below and removing it only after a clean audit).
 2. **De-densify via surgical `edit_file` edits.** Work section by section through `Results` (plus `Abstract`/`Discussion` if bloated or in the Focus Plan), skipping figure legends, `:::figure` divs, tables, and Methods unless explicitly asked. Keep at most one Supplement pointer per de-densified paragraph and track lifted values by subsection.
 3. **Two-phase archival preserving sequential Note order.**
    - *Dry-check first:* run `audit_numbers.py --show-all` against untouched Supplement(s) to list exact missing `unaccounted` tokens and `partial_count_drops` before opening long Supplements.
@@ -77,6 +77,6 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
      --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" \
      --old-supp "<run_tmp>/baseline_supp/01_<basename>" --supp "<supp_path>"
    ```
-   *(Or `git:HEAD:...` on a clean git tree; pass `--old-supp /dev/null` for brand-new Supplements in both `audit_numbers.py` and `check_integrity.py`; repeat `--supp`/`--old-supp` for multiple files.)*
+   *(Or `git:HEAD:...` on a clean git tree; pass `--old-supp /dev/null` for brand-new Supplements in both `audit_numbers.py` and `check_integrity.py`; repeat `--supp`/`--old-supp` for multiple files. When invoked standalone, also run `../paper-polish/scripts/check_integrity.py --show-all --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" ...` when available and any discovered `verify_*.py` before removing `SD_TMP`.)*
 5. **Close gaps & verify mutations.** Higher-precision Supplement matches (`−0.0089` vs. `−0.00891` under `Archived in supp (higher)`) and format equivalents (`100.0%` -> `100%`) match automatically. Restore or archive every remaining `unaccounted` token (including arithmetic duplicates absent from the Supplement) and real `partial_count_drops` until `--strict-conservation` exits `0`. Confirm `0` typos/sign/unit flips in `added_or_mutated` (in `focus` mode, `[in supp]`/`[from old supp]`/`(higher: ...)` tags are valid only for intentional Supplement promotions matching their printed `supp:` context snippets).
 6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words, parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`), unique numeric tokens, max sentence (`>60w`) before -> after, and conservation verdict (relocated, promoted/swapped if any, arithmetic duplicates, `0` unintended losses).

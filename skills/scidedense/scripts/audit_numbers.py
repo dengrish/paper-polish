@@ -83,7 +83,10 @@ YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 MD_LINK_TARGET_RE = re.compile(r"\[([^\[\]\n]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
 MD_REF_DEF_RE = re.compile(
-    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.\S+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$"
+    r"(?m)^[ \t]*\[(\d+)\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.[A-Za-z]{2,}\S*)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$"
+)
+_ANY_MD_REF_DEF_RE = re.compile(
+    r"(?m)^[ \t]*\[[^\]\n]+\]:[ \t]*(?:<[^>\n]+>|(?:https?://|mailto:|/|#|\./|\.\./)\S+|\S+\.[A-Za-z]{2,}\S*)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\r?$"
 )
 BARE_URL_RE = re.compile(r"https?://[^\s<>)\]]+")
 _HR_RE = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
@@ -140,12 +143,15 @@ NON_BODY_HEADING_RE = re.compile(
 REFERENCES_HEADING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography)\b", re.IGNORECASE)
 _XWS = r"(?:[ \t]+|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
 _XWS_OPT = r"(?:[ \t]*|[ \t]*\r?\n(?![ \t]*(?:\r?\n|#))[ \t]*)"
-_SUBPANEL_SEP = r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z](?![A-Za-z]))"
-_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|-(?!S\d)[A-Za-z])"
-_PANEL_ITEM = rf"{_PANEL_TOK}(?:[ \t]*[–\-][ \t]*{_PANEL_TOK})?"
-_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d|,\d{3}(?!\d)|-(?!S\d)[A-Za-z])"
+_SUBPANEL_SEP = (
+    r"(?:[–\-][A-Za-z]|(?:,\s*and\s+|\s+and\s+|,\s*)[b-zB-Z]"
+    r"(?![A-Za-z0-9_^⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉\*]|</?(?:sup|sub)\b|\s*[=<>≤≥≈~]))"
+)
+_PANEL_TOK = rf"S?\d+[A-Za-z](?:{_SUBPANEL_SEP}+)?(?![0-9A-Za-z%×]|\.\d|,\d{{3}}(?!\d)|/\d|-(?!S\d)[A-Za-z])"
+_PANEL_ITEM = rf"{_PANEL_TOK}(?:[ \t]*[–\-][ \t]*{_PANEL_TOK}|(?![ \t]*[–\-][ \t]*(?:S?\d|[−\-+]?(?:\d|\.\d))))"
+_PLAIN_XREF_TOK = r"S?\d+(?![0-9A-Za-z%×]|\.\d|,\d{3}(?!\d)|/\d|-(?!S\d)[A-Za-z])"
 _ANY_XREF_TOK = rf"(?:{_PANEL_TOK}|{_PLAIN_XREF_TOK})"
-_ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:[ \t]*[–\-][ \t]*{_ANY_XREF_TOK})?"
+_ANY_XREF_ITEM = rf"{_ANY_XREF_TOK}(?:[ \t]*[–\-][ \t]*{_ANY_XREF_TOK}|(?![ \t]*[–\-][ \t]*(?:S?\d|[−\-+]?(?:\d|\.\d))))"
 _XREF_COMMA_FOLLOW = (
     r"(?=[ \t]*(?:[,.;:\)\]\[\*—–\"”'’?!]|$"
     r"|\r?\n(?=[ \t]*(?:\r?\n|$|[,.;:\)\]\[\*—–\"”'’?!]|\band\b|\bor\b))"
@@ -155,37 +161,75 @@ _XREF_COMMA_FOLLOW = (
     r"|\bin\b(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main)|Supplement|Methods)\b)))"
 )
 _XREF_AND_VERBS = (
-    r"as|is|this|thus|across|versus|vs|plus|minus|always|perhaps|sometimes|besides|towards|afterwards|otherwise|whereas"
-    r"|does|has|shows|confirms|reveals|demonstrates|indicates|suggests|illustrates|summarizes|summarises|compares"
-    r"|provides|presents|contains|includes|captures|depicts|quantifies|establishes|validates|verifies|explains"
-    r"|describes|reproduces|corroborates|refutes|falsifies|evaluates|assesses|examines|explores|identifies|detects"
-    r"|separates|distinguishes|resolves|reconciles|connects|remains|holds|persists|differs|varies|exceeds|outperforms"
-    r"|requires|allows|enables|produces|generates|represents|reflects|implies|proves|makes|takes|applies|combines"
-    r"|integrates|corresponds|relates|reduces|improves|strengthens|weakens|depends|relies|becomes|appears|seems|tends"
-    r"|fails|lacks|avoids|prevents|constrains|defines|determines|governs|mediates|predicts|recovers|retains|preserves"
-    r"|maintains|achieves|follows|precedes|underlies|complements|addresses|excludes|omits|extends|gives"
-    r"|yields|reports|lists|tracks|spans|supports|matches|plots|maps|ranks|tests|tabulates|documents"
-    r"|highlights|uncovers|clarifies|displays|motivates"
+    r"show|shows|showed|shown|confirm|confirms|confirmed|reveal|reveals|revealed"
+    r"|demonstrate|demonstrates|demonstrated|indicate|indicates|indicated|suggest|suggests|suggested"
+    r"|illustrate|illustrates|illustrated|summarize|summarizes|summarized|summarise|summarises|summarised"
+    r"|compare|compares|compared|provide|provides|provided|present|presents|presented"
+    r"|contain|contains|contained|include|includes|included|capture|captures|captured"
+    r"|depict|depicts|depicted|quantify|quantifies|quantified|establish|establishes|established"
+    r"|validate|validates|validated|verify|verifies|verified|explain|explains|explained"
+    r"|describe|describes|described|reproduce|reproduces|reproduced|corroborate|corroborates|corroborated"
+    r"|refute|refutes|refuted|falsify|falsifies|falsified|evaluate|evaluates|evaluated"
+    r"|assess|assesses|assessed|examine|examines|examined|explore|explores|explored"
+    r"|identify|identifies|identified|detect|detects|detected|separate|separates|separated"
+    r"|distinguish|distinguishes|distinguished|resolve|resolves|resolved|reconcile|reconciles|reconciled"
+    r"|connect|connects|connected|remain|remains|remained|hold|holds|held|persist|persists|persisted"
+    r"|differ|differs|differed|vary|varies|varied|exceed|exceeds|exceeded|outperform|outperforms|outperformed"
+    r"|require|requires|required|allow|allows|allowed|enable|enables|enabled|produce|produces|produced"
+    r"|generate|generates|generated|represent|represents|represented|reflect|reflects|reflected"
+    r"|imply|implies|implied|prove|proves|proved|report|reports|reported|list|lists|listed"
+    r"|track|tracks|tracked|span|spans|spanned|support|supports|supported|match|matches|matched"
+    r"|plot|plots|plotted|map|maps|mapped|rank|ranks|ranked|test|tests|tested|tabulate|tabulates|tabulated"
+    r"|document|documents|documented|highlight|highlights|highlighted|uncover|uncovers|uncovered"
+    r"|clarify|clarifies|clarified|display|displays|displayed|motivate|motivates|motivated"
+    r"|yield|yields|yielded|give|gives|gave|detail|detailed|outline|outlines|outlined"
+    r"|compile|compiles|compiled|catalog|catalogs|catalogue|catalogues|aggregate|aggregates"
+    r"|use|used|employ|employs|employed|measure|measured|estimate|estimated|compute|computes|computed"
+    r"|calculate|calculates|calculated|combine|combines|combined|integrate|integrates|integrated"
+    r"|stratify|stratifies|stratified|apply|applies|applied|align|aligns|aligned|agree|agrees|agreed"
+    r"|diverge|diverges|diverged|converge|converges|converged|cover|covered|feature|featured"
+    r"|restrict|restricts|restricted|reinforce|reinforces|reinforced|underscore|underscores|underscored"
+    r"|extend|extends|complement|complements|address|addresses|exclude|excludes|omit|omits"
+    r"|follow|follows|precede|precedes|underlie|underlies|correspond|corresponds|relate|relates"
+    r"|reduce|reduces|improve|improves|strengthen|strengthens|weaken|weakens|depend|depends|rely|relies"
+    r"|become|becomes|appear|appears|seem|seems|tend|tends|fail|fails|lack|lacks|avoid|avoids"
+    r"|prevent|prevents|constrain|constrains|define|defines|determine|determines|govern|governs"
+    r"|mediate|mediates|predict|predicts|recover|recovers|retain|retains|preserve|preserves"
+    r"|maintain|maintains|achieve|achieves"
 )
-_XREF_AND_ADJ = (
-    r"independent|additional|extra|total|distinct|other|more|new|separate"
-    r"|bacterial|viral|phage|human|clinical|mouse|murine|animal|patient|genomic|microbial|environmental"
-    r"|biological|experimental|synthetic|wild-type|matched|paired|unpaired|held-out|external|internal"
-    r"|unique|complete|clean|valid|verified|primary|secondary|control|wild|native|known|novel|random|global|local|public|raw|filtered|non-redundant"
+_XREF_AND_FOLLOW_WORD = (
+    rf"(?:{_XREF_AND_VERBS}|and|or|is|are|was|were|have|has|had|do|does|did|can|could|may|might|will|would|should|must"
+    r"|that|which|where|when|while|whereas|respectively|separately|jointly|together|alone|also|still|further|specifically|collectively"
+    r"|in(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main|text|paper|manuscript|study)|Supplement|Methods)\b)"
+    r"|for(?=\s+(?:details|comparison|summary|overview|full|extended|additional|complete|all)\b)"
+    r"|of(?=\s+(?:our|this|these|the\s+(?:study|paper|manuscript|text|article|work|supplement|supplementary|appendix|main|present|current))\b)"
+    r"|from(?=\s+(?:our|this|the\s+(?:Supplement|Supplementary|Appendix|Methods|main|study|paper))\b))\b"
 )
-_XREF_AND_IRREG_PLURALS = (
-    r"mice|rats|taxa|loci|foci|bacteria|fungi|archaea|criteria|phenomena|spectra|data|people|children|women|men|percent|per\s+cent"
+_XREF_AND_TITLE_WORD = (
+    r"(?<!\d[kMBghdmsLVKxX])[ \t]+(?:Overview|Summary|Comparison|Analysis|Details|Legends?|Captions?|Results|Methods|Data|Notes?|Tables?|Figs?\.?|Figures?|Supplementary|Extended)\b"
 )
-_XREF_AND_GUARD = (
-    r"(?!\s*(?:°[CF]?|Å|Ω)"
-    r"|\s+(?:(?:mg|ng|µg|ug|pg|kg|g|mL|ml|µL|µl|uL|ul|dL|dl|L|mM|µM|uM|nM|pM|fM|M|"
-    r"mol|mmol|µmol|umol|nmol|pmol|kDa|Da|nm|µm|um|mm|cm|km|Hz|kHz|MHz|GHz|ms|min|hrs?|bp|kb|Mb|Gb|aa|nt|pp|"
-    rf"thousand|million|billion|of\s+which|out\s+of|{_XREF_AND_IRREG_PLURALS})\b"
-    rf"|(?:(?:{_XREF_AND_ADJ})\s+){{0,2}}"
-    rf"(?!(?:{_XREF_AND_VERBS})\b)"
-    r"[a-z]{3,}(?<!ss)(?<!us)s\b)"
-    r"|(?<=\d[xX])\s+[a-z]"
-    r"|(?<=\d[kMBghdmsLVKxX])\s+(?:[A-Z][a-z]?(?:[A-Z0-9]|l\b)|post-|pre-|per\b))"
+_XREF_AND_PUNCT = r"(?:[,.;:\)\]\[\*_—–\"”'’?!]|$|\((?![\d±−\-+]|n\s*=))"
+_XREF_AND_FOLLOW = (
+    rf"(?=[ \t]*{_XREF_AND_PUNCT}"
+    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XREF_AND_PUNCT}|{_XREF_AND_FOLLOW_WORD}))"
+    rf"|[ \t]+{_XREF_AND_FOLLOW_WORD}"
+    rf"|{_XREF_AND_TITLE_WORD})"
+)
+_XREF_AND_PUNCT_ONLY = (
+    rf"(?=[ \t]*{_XREF_AND_PUNCT}"
+    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XREF_AND_PUNCT})))"
+)
+_XREF_PLURAL_TAIL = (
+    rf"(?:(?:{_XWS_OPT},{_XWS_OPT}{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})+"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_ANY_XREF_ITEM}{_XREF_AND_FOLLOW})?"
+    rf"|{_XWS_OPT}\band\b{_XWS}{_ANY_XREF_ITEM}{_XREF_AND_FOLLOW}"
+    rf"|{_XWS_OPT},{_XWS_OPT}and\b{_XWS}{_ANY_XREF_ITEM}{_XREF_AND_PUNCT_ONLY})?"
+)
+_XREF_SINGULAR_FIG_TAIL = (
+    rf"(?:(?:{_XWS_OPT},{_XWS_OPT}{_PANEL_ITEM}{_XREF_COMMA_FOLLOW})+"
+    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_PANEL_ITEM}{_XREF_AND_FOLLOW})?"
+    rf"|{_XWS_OPT}\band\b{_XWS}{_PANEL_ITEM}{_XREF_AND_FOLLOW}"
+    rf"|{_XWS_OPT},{_XWS_OPT}and\b{_XWS}{_PANEL_ITEM}{_XREF_AND_PUNCT_ONLY})?"
 )
 _XREF_PLURAL_RE = re.compile(
     r"\b(?:"
@@ -194,9 +238,7 @@ _XREF_PLURAL_RE = re.compile(
     rf"|Supp\.?{_XWS_OPT}(?:Figs\.?|Figures|Tables|Notes)"
     r"|Figs\.?|Figures|Tables"
     rf"){_XWS_OPT}"
-    rf"{_ANY_XREF_ITEM}"
-    rf"(?:{_XWS_OPT},{_XWS_OPT}{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})*"
-    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_ANY_XREF_ITEM}{_XREF_AND_GUARD})?"
+    rf"{_ANY_XREF_ITEM}{_XREF_PLURAL_TAIL}"
 )
 _XREF_SINGULAR_RE = re.compile(
     r"\b(?:"
@@ -206,9 +248,7 @@ _XREF_SINGULAR_RE = re.compile(
     rf"|Supp\.?{_XWS_OPT}(?:Fig\.?|Figure)"
     r"|Fig\.?|Figure"
     rf"){_XWS_OPT}"
-    rf"{_ANY_XREF_ITEM}"
-    rf"(?:{_XWS_OPT},{_XWS_OPT}{_PANEL_ITEM}{_XREF_COMMA_FOLLOW})*"
-    rf"(?:{_XWS_OPT}(?:,{_XWS_OPT}and\b|\band\b){_XWS}{_PANEL_ITEM}{_XREF_AND_GUARD})?"
+    rf"{_ANY_XREF_ITEM}{_XREF_SINGULAR_FIG_TAIL}"
     r"|(?:"
     rf"Extended{_XWS}Data{_XWS}Table"
     rf"|Supplementary{_XWS}(?:Table|Note)"
@@ -301,9 +341,84 @@ _CURRENCY_AT_RE = re.compile(
 )
 _CURRENCY_PREV_OK_RE = re.compile(r"(?:^|[\s(\[—–\-+/≈~\"“'‘\*:<>≤≥]|(?:US|USD|CA|CAD|AU|AUD|NZ|HK|SG))$")
 _MATH_BARE_FUNCS = frozenset({
-    "sqrt", "sinh", "cosh", "tanh", "asin", "acos", "atan", "sign", "norm", "rank",
-    "mean", "corr", "prob", "logit", "expit", "atan2", "argmax", "argmin", "softmax", "sigmoid",
+    "sqrt", "log", "ln", "exp", "sin", "cos", "tan", "csc", "sec", "cot",
+    "sinh", "cosh", "tanh", "asin", "acos", "atan", "atan2", "min", "max", "abs",
+    "sign", "sgn", "norm", "rank", "mean", "var", "cov", "std", "corr", "prob",
+    "logit", "expit", "argmax", "argmin", "softmax", "sigmoid", "inf", "sup", "lim",
+    "mod", "det", "dim", "deg", "gcd", "arg", "tr",
 })
+_UNESCAPED_DOLLAR2_RE = re.compile(r"(?<!\\)(?:\\\\)*\$\$")
+
+
+def _inline_code_spans(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping (start, end) spans of single-line CommonMark inline code spans in strict O(N) time."""
+    if "`" not in text:
+        return []
+    spans: list[tuple[int, int]] = []
+    runs_by_len: dict[int, list[tuple[int, int]]] = {}
+    all_runs: list[tuple[int, int, int, bool]] = []
+
+    def _flush_line() -> None:
+        if not all_runs:
+            return
+        pos_idx: dict[int, int] = {k: 0 for k in runs_by_len}
+        cursor = -1
+        for rs, _, rlen, escaped in all_runs:
+            if rs < cursor or escaped:
+                continue
+            lst = runs_by_len[rlen]
+            p = pos_idx[rlen]
+            while p < len(lst) and lst[p][0] <= rs:
+                p += 1
+            pos_idx[rlen] = p
+            if p < len(lst):
+                _, ce = lst[p]
+                spans.append((rs, ce))
+                cursor = ce
+                pos_idx[rlen] = p + 1
+        runs_by_len.clear()
+        all_runs.clear()
+
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            _flush_line()
+            i += 1
+            continue
+        if ch == "`":
+            bs = 0
+            b = i - 1
+            while b >= 0 and text[b] == "\\":
+                bs += 1
+                b -= 1
+            escaped = (bs % 2 == 1)
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            rlen = j - i
+            runs_by_len.setdefault(rlen, []).append((i, j))
+            all_runs.append((i, j, rlen, escaped))
+            i = j
+            continue
+        i += 1
+    _flush_line()
+    return spans
+
+
+def _count_display_math_delims(s: str) -> int:
+    """Count unescaped `$$` display-math delimiters on one line outside inline code spans."""
+    if "$$" not in s:
+        return 0
+    spans = _inline_code_spans(s)
+    if spans:
+        buf = list(s)
+        for cs, ce in spans:
+            for k in range(cs, ce):
+                buf[k] = " "
+        s = "".join(buf)
+    return len(_UNESCAPED_DOLLAR2_RE.findall(s))
 
 
 def _math_delims_balanced(inner: str) -> bool:
@@ -333,11 +448,15 @@ def _looks_like_currency_prose(inner: str) -> bool:
     return len(words) >= 2 or any(len(w) >= 4 for w in words)
 
 
-def _math_spans(text: str) -> list[tuple[int, int]]:
-    """Return non-overlapping (start, end) spans for display `$$...$$` and inline `$...$` math (ignoring inline code and currency)."""
-    masked = re.sub(r"`[^`\n]+`", lambda m: " " * len(m.group(0)), text)
-    spans: list[tuple[int, int]] = []
-    buf = list(masked)
+def _code_and_math_spans(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping (start, end) spans for inline code, display `$$...$$`, and inline `$...$` math (ignoring currency)."""
+    spans: list[tuple[int, int]] = _inline_code_spans(text)
+    buf = list(text)
+    for cs, ce in spans:
+        for k in range(cs, ce):
+            if buf[k] != "\n":
+                buf[k] = " "
+    masked = "".join(buf)
     for dm in re.finditer(r"\$\$[\s\S]+?\$\$", masked):
         spans.append((dm.start(), dm.end()))
         for k in range(dm.start(), dm.end()):
@@ -369,7 +488,7 @@ def _math_spans(text: str) -> list[tuple[int, int]]:
                     and not inner[-1].isspace()
                     and _math_delims_balanced(inner)
                     and not (starts_digit and next_is_digit)
-                    and not (starts_digit and inner[-1] in "—–,;:/")
+                    and not (starts_digit and inner[-1] in "—–,;:/|")
                     and not (starts_digit and _looks_like_currency_prose(inner))
                 ):
                     spans.append((i, j + 1))
@@ -384,12 +503,12 @@ def _math_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, math brackets (`$x \\in [1, 10]$`, `$[1,2]\\times[3,4]$`, `$$A=[1,2]$$`), `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
-    math_spans = _math_spans(text)
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping inline code, math brackets, `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
+    protected_spans = _code_and_math_spans(text)
 
     def repl(m: re.Match) -> str:
         pos = m.start()
-        for ds, de in math_spans:
+        for ds, de in protected_spans:
             if ds <= pos < de:
                 return m.group(0)
         grp = m.group(1)
@@ -417,7 +536,7 @@ def _strip_citations_preserving_intervals(text: str) -> str:
                 nums.append(n)
             else:
                 return m.group(0)
-        before = text[max(0, m.start() - 45):m.start()]
+        before = text[max(0, m.start() - 60):m.start()]
         after = text[m.end():m.end() + 2]
         if re.search(r"(?:\\in|∈|∉|⊂|⊆|\\times|[=≈~×+])\s*\$?\s*$", before) or (
             before.endswith("$") and after.startswith("$")
@@ -433,11 +552,10 @@ def _strip_citations_preserving_intervals(text: str) -> str:
                 )
                 if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
                     pre_num = before[:m_prev.start()]
-                    if (
-                        m_prev.group(2) == "%"
-                        or "." in m_prev.group(1)
-                        or m_prev.group(1).startswith("-")
-                        or re.search(r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\*{0,2}\s*(?:[=:~]\s*)?$", pre_num, re.IGNORECASE)
+                    if re.search(
+                        r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD|interval|range)\*{0,2}(?:\s+[A-Za-z\-]+){0,3}\s*(?:[=:~]\s*)?$",
+                        pre_num,
+                        re.IGNORECASE,
                     ):
                         return m.group(0)
         return ""
@@ -537,6 +655,7 @@ def preprocess_for_numbers(text: str) -> str:
     t = strip_yaml_and_comments(text)
     t = strip_references_section(t)
     t = CODE_FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), t)
+    t = _ANY_MD_REF_DEF_RE.sub("", t)
     t = strip_urls_and_links(t)
     t = _strip_citations_preserving_intervals(t)
     t = LATEX_CITE_RE.sub("", t)
@@ -885,7 +1004,7 @@ def split_sentences(text: str) -> list[str]:
     sent_text = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", sent_text)
     raw_sents = [
         s.strip()
-        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω]|[a-z]{1,3}[A-Z])", sent_text)
+        for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?]\))|(?<=[.!?][\"”]))\s+(?=[A-Z0-9`*\(\"“α-ωΑ-Ω$]|[a-z]{1,3}[A-Z])", sent_text)
         if s.strip()
     ]
     return [s.replace("<DOT>", ".") for s in raw_sents]
@@ -932,21 +1051,17 @@ def iter_paragraphs(text: str, body_only: bool = False) -> list[str]:
         if not s:
             flush()
             continue
-        if s == "$$":
-            if not (body_only and skip_level is not None):
-                buf.append(s)
-            in_display_math = not in_display_math
-            continue
-        if not in_display_math and s.startswith("$$") and s.count("$$") == 1:
-            if not (body_only and skip_level is not None):
-                buf.append(s)
-            in_display_math = True
-            continue
+        dd_count = _count_display_math_delims(s)
         if in_display_math:
             if not (body_only and skip_level is not None):
                 buf.append(s)
-            if s.endswith("$$") and s.count("$$") == 1:
+            if dd_count % 2 == 1:
                 in_display_math = False
+            continue
+        if dd_count % 2 == 1 and not s.startswith("|"):
+            if not (body_only and skip_level is not None):
+                buf.append(s)
+            in_display_math = True
             continue
         m = re.match(r"^(#{1,3})\s+(.+?)\s*$", ln)
         if m:

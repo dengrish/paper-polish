@@ -2445,6 +2445,141 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "[**Supplementary Table 1**](#st1). Cohorts.\n"), [])
         self.assertEqual(ci.find_missing_supp_targets({"Supplementary Table 1"}, "___Supplementary Table 1.___ Cohorts.\n"), [])
 
+    def test_v190_structural_replacements_and_round6_fixes(self):
+        import time
+
+        # A-B1: Punctuated / mid-line `$$` display math never blinds `_iter_gfm_tables` or swallows headings in `iter_paragraphs`
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            old1, new1 = td / "old1.md", td / "new1.md"
+            old1.write_text(
+                "## Results\n\n"
+                "$$\\begin{aligned}\ny &= a + b\n\\end{aligned}$$.\n"
+                "## Next\n\n"
+                "We define $$\nx = 1\n$$,\n\n"
+                "| M | V |\n|---|---|\n| M1 | 10 |\n| M2 | 20 |\n"
+            )
+            new1.write_text(
+                "## Results\n\n"
+                "$$\\begin{aligned}\ny &= a + b\n\\end{aligned}$$.\n"
+                "## Next\n\n"
+                "We define $$\nx = 1\n$$,\n\n"
+                "| M | V |\n|---|---|\n| M1 | 10 |\n| M2 | (unclosed paren | EXTRA |\n"
+            )
+            r1 = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(old1), "--new", str(new1)], text=True, capture_output=True)
+            self.assertEqual(r1.returncode, 1)
+            rep1 = json.loads(r1.stdout)
+            self.assertTrue(rep1["hygiene"]["new_malformed_tables"])
+            self.assertTrue(rep1["hygiene"]["new_markup_unbalanced"])
+            self.assertEqual(len(ci.iter_paragraphs(old1.read_text())), len(an.iter_paragraphs(old1.read_text())))
+
+            # Table header/body row with unclosed `$$` stays inside table and is caught as a BLOCKER
+            bad_tbl_math = "| A | $$x |\n|---|---|\n| 1 | 2 |\n"
+            self.assertTrue(ci._find_unbalanced_markup_with_fp(bad_tbl_math, check_table_cells=True))
+
+        # A-B2, A-B3, A-B6: Strict allowlist for xref `and`-chaining, atomic ranges, `/\d` exclusion, and subpanel math guard
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            o2, n2, s2 = td / "o2.md", td / "n2.md", td / "s2.md"
+            o2.write_text(
+                "## Results\n\n"
+                "In Supplementary Tables 1–2, 5–10% of reads mapped. In Figs. 1–2 and 3–5 cohorts were tested. "
+                "In Fig. 1a, R^2 = 0.85 and R<sup>2</sup> = 0.90 across hosts.\n"
+            )
+            n2.write_text(
+                "## Results\n\n"
+                "Across samples, 5–10% of reads mapped (Supplementary Tables 1–2). Overall, 3–5 cohorts were tested (Figs. 1–2). "
+                "Across hosts, R^2 = 0.85 and R<sup>2</sup> = 0.90 (Fig. 1a).\n"
+            )
+            s2.write_text("## Supplementary Table 1\nData.\n\n## Supplementary Table 2\nData.\n")
+            r2_i = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(o2), "--new", str(n2), "--supp", str(s2)], text=True, capture_output=True)
+            self.assertEqual(r2_i.returncode, 0, r2_i.stdout + r2_i.stderr)
+            r2_a = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-conservation", "--old", str(o2), "--new", str(n2)], text=True, capture_output=True)
+            self.assertEqual(r2_a.returncode, 0, r2_a.stdout + r2_a.stderr)
+            self.assertEqual(ci._count_inline_numbers("In Fig. 1a, R^2 = 0.85 across all hosts."), 1)
+            self.assertEqual(ci._count_inline_numbers("In Fig. 1a, n = 20 and P < 0.01 held."), 2)
+
+            # Coordinate clauses & arbitrary unlisted nouns/fractions/prepositions are never hallucinated or deleted
+            b6_s = (
+                "Results are summarized in Supplementary Tables 1–2, and 3 negative controls were excluded. "
+                "Trends appear in Figs. 1–2, and 5/12 samples failed QC. "
+                "See Tables 1–2, and 12 of the 20 patients; Figs. 1–2, and 24h at 37°C; "
+                "Tables 1–2, and 20g of buffer; Tables 1–2, and 3 unblinded raters were trained; "
+                "Tables 1–2, and 4 were excluded."
+            )
+            self.assertEqual(
+                ci.extract_xref_bases(b6_s),
+                {"Supplementary Table 1", "Supplementary Table 2", "Fig. 1", "Fig. 2", "Table 1", "Table 2"},
+            )
+            b6_nums = an.extract_numbers_with_context(b6_s)
+            for tok in ("3", "5", "12", "20", "24h", "37", "20g", "4"):
+                self.assertIn(tok, b6_nums)
+
+        # A-B4: Inline code spans (single and multi-backtick) protected in `_strip_citations_preserving_intervals` in strict O(N) time
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            o4, n4 = td / "o4.md", td / "n4.md"
+            o4.write_text("## Results\n\nEach block maps a `[64, 256]` feature tensor via `weights[10, 20]` and ``arr[3, 4]`` [1].\n")
+            n4.write_text("## Results\n\nEach block maps a `[32, 128]` feature tensor via `weights[5, 8]` and ``arr[3, 4]`` [1].\n")
+            r4 = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(o4), "--new", str(n4)], text=True, capture_output=True)
+            self.assertEqual(r4.returncode, 1)
+            self.assertEqual(ci.parse_citations(o4.read_text()), [1])
+            t0 = time.monotonic()
+            _ = an._inline_code_spans(" ".join("`" * k for k in range(1, 200)))
+            self.assertLess(time.monotonic() - t0, 0.2)
+
+        # A-B5: Real citations after decimals/percentages (`3.5% [2, 5]`, `Python 3.10 [1, 4]`, `12.4% [8–15]`) are NOT swallowed;
+        # explicit summary-stat cues with intervening words (`Median survival was 45 ms [32, 58]`) ARE preserved as intervals
+        self.assertEqual(ci.parse_citations("Accuracy improved by 3.5% [2, 5]. Pipeline used Python 3.10 [1, 4] and 12.4% [8–15]."), [2, 5, 1, 4] + list(range(8, 16)))
+        self.assertEqual(ci.parse_citations("Median survival was 45 ms [32, 58]. Mean accuracy was 68.5% [50, 80]."), [])
+        self.assertEqual(set(an.extract_numbers_with_context("Accuracy improved by 3.5% [2, 5].").keys()), {"3.5%"})
+        self.assertEqual(set(an.extract_numbers_with_context("Median survival was 45 ms [32, 58].").keys()), {"45", "32", "58"})
+
+        # A-B7: Brand-new Notes-only `--old-supp /dev/null` keeps pre-existing external Supplementary Tables PRE-EXISTING
+        # while still hard-blocking newly added missing pointers and missing targets within defined families
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            ht_old, ht_new_ok, ht_new_bad, s_notes = td / "ht_old.md", td / "ht_ok.md", td / "ht_bad.md", td / "SUPP.md"
+            ht_old.write_text("## Results\n\nSee Supplementary Tables 1–3 for data.\n")
+            ht_new_ok.write_text("## Results\n\nSee Supplementary Tables 1–3 and Supplementary Note 1.\n")
+            ht_new_bad.write_text("## Results\n\nSee Supplementary Tables 1–3 and Supplementary Notes 1 and 2.\n")
+            s_notes.write_text("## Supplementary Note 1\n\nArchived details.\n")
+            r_ok = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(ht_old), "--new", str(ht_new_ok), "--old-supp", "/dev/null", "--supp", str(s_notes)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+            self.assertTrue(json.loads(r_ok.stdout)["preexisting"])
+            r_bad = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(ht_old), "--new", str(ht_new_bad), "--old-supp", "/dev/null", "--supp", str(s_notes)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_bad.returncode, 1)
+            self.assertIn("Supplementary Note 2", " ".join(json.loads(r_bad.stdout)["blockers"]))
+
+        # A-M1, A-m1..m3, B-M2, B-m1: `$`-initial sentences, bare math funcs/pipes, ref-defs in audit_numbers,
+        # nested-brace PVAL_RE, spaced en-dashes in preflight_recommendations, and baseline-diffed used_before_defined
+        latex_sents = "First sentence held across cohorts. $R^2$ reached 0.85 across hosts. $P < 10^{-5}$ confirmed robustness."
+        self.assertEqual(len(ci.split_sentences(latex_sents)), 3)
+        self.assertEqual(ci.split_sentences(latex_sents), an.split_sentences(latex_sents))
+        self.assertEqual(ci.find_unbalanced_markup("Formula $2 log(x) + 3 exp(y)$ and |WGS|$500|$R^2=0.9$| held.\n"), [])
+        self.assertEqual(an.extract_numbers_with_context("Clean 42%.\n\n[1]: ./tables/table_2.tsv \"Dataset 2024\"\n[t2]: ./data/run_99.csv\n"), {"42%": ["Clean 42%."]})
+        self.assertEqual(len(ci.PVAL_RE.findall(r"Significance held ($p_{\text{adj}} < 0.05$, $p_{\text{adj}}$ < 0.01).")), 2)
+
+        sp_en_doc = "## Results\n\nResult – caveat – held across cohorts.\n"
+        hyg_en = ci.check_hygiene(sp_en_doc, sp_en_doc)
+        rec_en = ci.preflight_recommendations(hyg_en, has_supp=True)
+        self.assertTrue(rec_en["pass3_humanizer"].startswith("SURGICAL (2 spaced en-dash"))
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            u_old, u_new = td / "uo.md", td / "un.md"
+            u_old.write_text("## Results\n\nClean.\n\n## Methods\n\nWe fit OLS here.\n\nOrdinary least squares (OLS) details.\n")
+            u_new.write_text("## Results\n\nClean prose.\n\n## Methods\n\nWe fit OLS here.\n\nOrdinary least squares (OLS) details.\n")
+            r_u = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(u_old), "--new", str(u_new)], text=True, capture_output=True)
+            self.assertEqual(r_u.returncode, 0)
+            self.assertTrue(any("(pre-existing)" in w and "OLS" in w for w in json.loads(r_u.stdout)["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

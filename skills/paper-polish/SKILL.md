@@ -101,7 +101,7 @@ Apply whenever companion defaults conflict:
 - **Scope & headings:** Follow Core Scope #2–#4 (not report-only, not full-file overwrite); never rewrite `#`–`###` headings unless asked (`humanizer` §20).
 - **Dashes & punctuation:** Zero body em dashes (`—`); keep en dashes (`–`) for ranges, intervals, and equal compounds (`1–150 m`, `dose–response`), preserve Unicode minus (`−`), forbid spaced parenthetical en dashes (` – `), and never replace dashes with parentheses (`sciwrite` Pass 3 em-dash advice, `humanizer` §8).
 - **Register & vocabulary:** Keep non-causal phrasing (`associated with`, `linked to`, `tied to`, `correlated with`; `humanizer` §14), substantive mechanistic/falsification contrasts (`not X, but Y` / `X rather than Y`; `humanizer` §1), domain-accurate verbs (`functions as`, `represents`, `maintains`, `refers to`; `humanizer` §18), scientific predicate compounds (`humanizer` §10), provenance signposting (`humanizer` §25), and domain terms (`humanizer` §12); formal register (no contractions/asides); never invent details.
-- **Formatting, acronyms & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins, vectors; `humanizer` §19), dual `Abstract` + Main-Text first-use acronym definitions (`summary-paragraph.md`, `scidedense` same-file duplicate drop), existing heading casing/quotes (`humanizer` §20–21), and UK/US spelling.
+- **Formatting, acronyms & spelling:** Keep functional bold (`**Figure 1.**`, lead-ins, vectors; `humanizer` §19), existing Abstract and dual `Abstract` + Main-Text first-use acronym definitions (`summary-paragraph.md`, `scidedense` same-file duplicate drop), existing heading casing/quotes (`humanizer` §20–21), and UK/US spelling.
 - **Number, claim & venue lock:** Preserve Pass-1 locked numbers, citations, and claims/caveats—never cut `Abstract`/`Results`/`Discussion` numbers or re-round sig figs in Pass 2 (`section-guidance.md` L60/L72, `summary-paragraph.md` Step 5); treat `summary-paragraph.md` move/budget findings and `section-guidance.md` structure gaps as **advisory notes**; override `humanizer` **Steps 2 & 4** (do not reorder/merge paragraphs or cut sentences if that drops claims or breaks citation/acronym order).
 
 ### Pass 2 — Scientific Clarity & Consistency (`sciwrite`)
@@ -110,13 +110,13 @@ Apply whenever companion defaults conflict:
 3. Fix Pass-5 factual/numeric bugs only when verified against raw source data/JSONs, and log each fix explicitly.
 
 ### Pass 3 — Natural Voice (`humanizer`)
-1. Skip on a **repeat run** with `0` Pre-Flight body em dashes/AI tells AND `0` edits in Passes 1–2.
+1. Skip on a **repeat run** with `0` Pre-Flight body em/spaced-en dashes or AI tells AND `0` edits in Passes 1–2.
 2. Read `humanizer/SKILL.md` and surgically fix genuine AI tells under the overrides above: on a **first polish**, scan body prose for non-regex structural tells (forced triads, shallow `-ing` phrases, staged openers, one-line closers) even if Pre-Flight says `SURGICAL`/`SURGICAL_OR_SKIP`; on a **repeat run** in `SURGICAL`/`SURGICAL_OR_SKIP` mode, review only flagged lines and paragraphs touched in Passes 1–2.
 
 ### Pass 4 — Adversarial Integrity, Fidelity & Anti-Churn Review (Mandatory)
 
 #### Layer A — Deterministic Script Checks
-Snapshot hashes with a bash/zsh-portable helper, then run Checks 1–4 plus any `verify_*.py` (if Pass 1 made `0` edits, omit Checks 1 & 4 and run Check 2 against `baseline_draft.md`; pass `--old-supp /dev/null` for brand-new Supplements in Checks 1 & 3):
+Snapshot hashes with a bash/zsh-portable helper, then run Checks 1–4 plus any `verify_*.py` (if Pass 1 made `0` edits, omit Checks 1 & 4; pass `--old-supp /dev/null` for brand-new Supplements in Checks 1 & 3):
 ```bash
 _sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 _sha256 "<draft_path>" [<supp_paths...>] > "<run_tmp>/layer_a.sha256"
