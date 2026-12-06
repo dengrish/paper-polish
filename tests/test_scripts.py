@@ -2748,6 +2748,114 @@ class TestCheckIntegrity(unittest.TestCase):
         self.assertEqual(ci._inline_code_spans(r"`foo\``"), [])
         self.assertEqual(ci.find_unbalanced_markup("Cost was $50+$x$ ($P < 0.01$).\n"), [])
 
+    def test_v193_round9_fixes_and_edge_cases(self):
+        import time
+
+        # B1: Escaped backtick run `\`` or `\``` ` must not raise KeyError in `_inline_code_spans`
+        for txt in (
+            "## Results\n\nWe escaped literal \\`` quotes in the parser (42.5%) [1].\n",
+            "## Results\n\nWe escaped \\``` and kept 15.2% [2].\n",
+        ):
+            self.assertEqual(ci._inline_code_spans(txt), [])
+            self.assertEqual(an._inline_code_spans(txt), [])
+            self.assertTrue(ci.parse_citations(txt))
+            self.assertTrue(an.extract_numbers_with_context(txt))
+
+        # B2: CommonMark underscore-emphasized powers of 10 (`_10⁻⁵_`, `_10^{-5}_`, `_10<sup>-5</sup>_`, `_10⁻⁵–10⁻³%_`)
+        self.assertEqual(
+            set(an.extract_numbers_with_context("_10⁻⁵_, _10^{-6}_, _10<sup>-7</sup>_, __10⁻⁸__, _10⁻⁵–10⁻³%_.").keys()),
+            {"1e-5", "1e-6", "1e-7", "1e-8", "1e-5%", "1e-3%"},
+        )
+        self.assertEqual(an.extract_numbers_with_context("Identifier foo_10⁻⁵ only."), {})
+        self.assertEqual(ci._count_inline_numbers("Threshold _10<sup>-5</sup>_ and _10⁻⁵_ and _10^{-5}_."), 3)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            o2, n2_mut, n2_ok = td / "o2.md", td / "n2_mut.md", td / "n2_ok.md"
+            o2.write_text("## Results\n\nSignificance reached _P_ < _10⁻⁵_ and _10^{-4}_.\n")
+            n2_mut.write_text("## Results\n\nSignificance reached _P_ < _10⁻⁸_ and _10^{-4}_.\n")
+            n2_ok.write_text("## Results\n\nSignificance reached *P* < *10⁻⁵* and *10^{-4}*.\n")
+            r_mut = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(o2), "--new", str(n2_mut)], text=True, capture_output=True)
+            self.assertEqual(r_mut.returncode, 1)
+            r_ok = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-conservation", "--old", str(o2), "--new", str(n2_ok)], text=True, capture_output=True)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+
+        # B3: Underscore-emphasized cross-refs & Supplement headings/captions (`_Fig. 1_`, `### __Supplementary Note 1__:`, `___Table S1___:`)
+        b3_prose = "See _Fig. 1_, __Fig. 2a__, _Supplementary Table 1_, and ___Supplementary Note 1___ (not my_Fig1_data or Fig3_panelA)."
+        self.assertEqual(
+            ci.extract_xref_bases(b3_prose),
+            {"Fig. 1", "Fig. 2", "Supplementary Table 1", "Supplementary Note 1"},
+        )
+        self.assertEqual(an.extract_numbers_with_context(b3_prose), {})
+        b3_supp = (
+            "### __Supplementary Note 1__: Detailed stats\n\nBody.\n\n"
+            "__Table S1__: Summary metrics.\n\n"
+            "_Supplementary Table 2_: Per-host metrics.\n\n"
+            "___Supplementary Table 3___: Full matrix.\n"
+        )
+        self.assertEqual(
+            ci.find_missing_supp_targets(
+                {"Supplementary Note 1", "Supplementary Table 1", "Supplementary Table 2", "Supplementary Table 3"},
+                b3_supp,
+            ),
+            [],
+        )
+
+        # B4: Lab units (`PFU/mL`, `CFU/mL`, `rpm`, `IU/mL`, `kPa`) extracted intact; unlisted units & snake_case never backtrack-truncate
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            o4, n4 = td / "o4.md", td / "n4.md"
+            o4.write_text("## Methods\n\nPhage stocks at 10⁸PFU/mL were spun at 10,000rpm (50kPa, 100IU/mL, 10⁶CFU/mL).\n")
+            n4.write_text("## Methods\n\nPhage stocks at 10⁶PFU/mL were spun at 10,500rpm (50kPa, 100IU/mL, 10⁶CFU/mL).\n")
+            r4 = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(o4), "--new", str(n4)], text=True, capture_output=True)
+            self.assertEqual(r4.returncode, 1)
+        self.assertEqual(
+            an.extract_numbers_with_context("Tokens 10,000_reads, 10,000,000_reads, 10,000.5_reads, 10,000foo, 1,000th, 10^8_foo, 10^{8}_foo, 2×10^8_foo, 10^8widgets, 1e-5_foo."),
+            {},
+        )
+        self.assertEqual(
+            ci._count_inline_numbers("Tokens 10,000_reads, 10,000,000_reads, 10,000.5_reads, 1,000th, 10^8_foo, 10^{8}_foo, 2×10^8_foo, 1e-5_foo."),
+            0,
+        )
+
+        # B5: Oxford-comma unambiguous targets after subpanel collapse (`Fig. 1a, b, and 2a show...`, `Figs. 1a, b, and S2 show...`)
+        for s, exp in [
+            ("Fig. 1a, b, and 2a show the response.", {"Fig. 1", "Fig. 2"}),
+            ("Figs. 1a, b, and S2 show the response.", {"Fig. 1", "Supplementary Fig. 2"}),
+            ("Supplementary Tables 1a, b, and S3 confirm this.", {"Supplementary Table 1", "Supplementary Table 3"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+            self.assertEqual(an.extract_numbers_with_context(s), {}, msg=s)
+        self.assertEqual(ci.extract_xref_bases("Tables 1–2, and 3 negative controls were excluded."), {"Table 1", "Table 2"})
+
+        # M1: Unit guard before whitespace stops `Figs. 1 and 5g dissolve the pellet` / `Figs. 1 and 5g rapidly confirm the hypothesis`
+        m1_s = "Figs. 1 and 5g dissolve the pellet, while Figs. 1 and 5g rapidly confirm the assay."
+        self.assertEqual(ci.extract_xref_bases(m1_s), {"Fig. 1"})
+        self.assertIn("5g", an.extract_numbers_with_context(m1_s))
+        self.assertEqual(ci.extract_xref_bases("Figs. 1a and 2g show the trend."), {"Fig. 1", "Fig. 2"})
+
+        # m1..m4: Column-0 triple-backtick inline code, linear `_strip_commonmark_code_spans`, underscore intervals/symbols/sentences, `--` ranges
+        col0_code = "```code``` runs first.\n\nReal 42.5% [1] (Fig. 1).\n"
+        self.assertEqual(ci.parse_citations(col0_code), [1])
+        self.assertEqual(ci.extract_xref_bases(col0_code), {"Fig. 1"})
+        self.assertEqual(set(an.extract_numbers_with_context(col0_code).keys()), {"42.5%"})
+
+        t0 = time.monotonic()
+        _ = ci._strip_commonmark_code_spans(" ".join("`" * k for k in range(1, 300)))
+        self.assertLess(time.monotonic() - t0, 0.2)
+
+        m3_iv = "We saw median _15_ [12, 18], _median_ 15 [12, 18], __CI__ [12, 18], mean 15 ± 2 [12, 18], and median $15$ [12, 18] [1]."
+        self.assertEqual(ci.parse_citations(m3_iv), [1])
+        self.assertEqual(set(an.extract_numbers_with_context("Fit gave _R_^2 = 0.85, _R_<sup>2</sup> = 0.90, _R_² = 0.91.").keys()), {"0.85", "0.90", "0.91"})
+        self.assertEqual(ci._count_inline_numbers("Fit gave _R_^2 = 0.85 and _R_<sup>2</sup> = 0.90."), 2)
+        self.assertEqual(ci.split_sentences("_E. coli._ Next sentence. __Significant.__ Follows across _S._ Typhimurium."), ["_E. coli._", "Next sentence.", "__Significant.__", "Follows across _S._ Typhimurium."])
+        self.assertEqual(an.split_sentences("_E. coli._ Next sentence. __Significant.__ Follows across _S._ Typhimurium."), ci.split_sentences("_E. coli._ Next sentence. __Significant.__ Follows across _S._ Typhimurium."))
+
+        # m4: ASCII double-hyphen positive ranges (`10--20%`, `10--20`) without corrupting negative-to-negative `-10.0--2.5%`
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Accuracy spanned 10--20% across 3--5 folds (delta -10.0--2.5%).").keys()),
+            {"10%", "20%", "3", "5", "-10.0%", "-2.5%"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
