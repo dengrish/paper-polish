@@ -1950,8 +1950,10 @@ class TestCheckIntegrity(unittest.TestCase):
                 ["Supplementary Note 1", "Supplementary Table 1", "Supplementary Table 2"],
             )
 
+            draft_base = td / "draft_base.md"
+            draft_base.write_text("## Results\n\nSee Supplementary Table 1.\n")
             r_new = subprocess.run(
-                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft), "--new", str(draft), "--old-supp", "/dev/null", "--supp", str(nsupp_brandnew)],
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(draft_base), "--new", str(draft), "--old-supp", "/dev/null", "--supp", str(nsupp_brandnew)],
                 text=True, capture_output=True,
             )
             self.assertEqual(r_new.returncode, 1)
@@ -2579,6 +2581,97 @@ class TestCheckIntegrity(unittest.TestCase):
             r_u = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(u_old), "--new", str(u_new)], text=True, capture_output=True)
             self.assertEqual(r_u.returncode, 0)
             self.assertTrue(any("(pre-existing)" in w and "OLS" in w for w in json.loads(r_u.stdout)["warnings"]))
+
+    def test_v191_round7_fixes_and_edge_cases(self):
+        import time
+
+        # B1: Prose nouns `range`/`interval` before citations (`phage host range [1, 2]`, `confidence interval [1, 2, 3]`)
+        # stay citations, while explicit interval expressions (`range: [12, 18]`, `(range [12, 18])`, `95% CI [12, 18]`) stay intervals
+        self.assertEqual(
+            ci.parse_citations("Models predict phage host range [1, 2], broad host range [3–5], and confidence interval [6, 7, 8]."),
+            [1, 2, 3, 4, 5, 6, 7, 8],
+        )
+        self.assertEqual(
+            ci.parse_citations("Observed (range [12, 18]), range: [20, 30], range = [40, 50], median 45, range [32, 58], and 95% CI [10, 20]."),
+            [],
+        )
+        self.assertEqual(set(an.extract_numbers_with_context("Models predict phage host range [1, 2].").keys()), set())
+
+        # B2: Multi-element bracketed thousands intervals (`[1,200, 1,450]`, `[50, 1,200]`, `[1,100–110,150]`) are NOT phantom citations
+        self.assertEqual(
+            ci.parse_citations("Median 1,325 [1,200, 1,450] genes; counts [50, 1,200] and [1,100–110,150] [1]."),
+            [1],
+        )
+        b2_nums = an.extract_numbers_with_context("Median 1,325 [1,200, 1,450] genes; counts [50, 1,200] and [1,100–110,150] [1].")
+        for tok in ("1325", "1200", "1450", "50", "1100", "110150"):
+            self.assertIn(tok, b2_nums)
+
+        # B3: Plural cross-refs followed by prepositions, participles, `(n = ...)`, or `in Supplementary Information` keep 2nd target
+        for s, exp in [
+            ("Distributions appear in Figs. 1 and 2 across all 12 phyla.", {"Fig. 1", "Fig. 2"}),
+            ("Metrics appear in Supplementary Tables 1 and 2 with per-strain metrics.", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("See Figs. 1 and 2 (n = 128 phages) and Figs. 3 and 4 (128 phages).", {"Fig. 1", "Fig. 2", "Fig. 3", "Fig. 4"}),
+            ("See Supplementary Tables S1 and S2 showing rates.", {"Supplementary Table 1", "Supplementary Table 2"}),
+            ("See Figs. 1a and 2b across cohorts and Supplementary Notes 1 and 2 below.", {"Fig. 1", "Fig. 2", "Supplementary Note 1", "Supplementary Note 2"}),
+            ("See Supplementary Tables 1 and 2 in Supplementary Information and Figs. 1, 2, and 3 across all cohorts.", {"Supplementary Table 1", "Supplementary Table 2", "Fig. 1", "Fig. 2", "Fig. 3"}),
+        ]:
+            self.assertEqual(ci.extract_xref_bases(s), exp, msg=s)
+        self.assertEqual(set(an.extract_numbers_with_context("Figs. 1 and 2 (n = 128 phages).").keys()), {"128"})
+
+        # B4: `--old-supp /dev/null` keeps baseline external Supplementary Tables PRE-EXISTING even when new Supplement adds an overflow Table
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            b_old, b_new, s_new = td / "bo.md", td / "bn.md", td / "sn.md"
+            b_old.write_text("## Results\n\nSee Supplementary Tables 1–3.\n")
+            b_new.write_text("## Results\n\nSee Supplementary Tables 1–3, Supplementary Note 1, and Supplementary Table 4.\n")
+            s_new.write_text("## Supplementary Note 1\n\nNotes.\n\n## Supplementary Table 4\n\nOverflow.\n")
+            r_b4 = subprocess.run(
+                [sys.executable, str(INTEG_SCRIPT), "--json", "--old", str(b_old), "--new", str(b_new), "--old-supp", "/dev/null", "--supp", str(s_new)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(r_b4.returncode, 0, r_b4.stdout + r_b4.stderr)
+            self.assertEqual(json.loads(r_b4.stdout)["blockers"], [])
+
+        # B5: Styled unit-bearing & HTML-wrapped ranges never flip the 2nd endpoint's sign
+        self.assertEqual(
+            set(an.extract_numbers_with_context("**10 kb**–20 kb, **10mM**–20mM, `10kb`–20kb, <b>10</b>–20, <strong>0.5</strong>–0.9").keys()),
+            {"10", "20", "10mM", "20mM", "10kb", "20kb", "0.5", "0.9"},
+        )
+
+        # B6: Greek `μ` (U+03BC), attached units (`45ms`), 7+ char units (`genomes`), and degenerate `[15, 15]` preserved as intervals
+        b6_s = "Median 45 \u03bcm [32, 58], median 45ms [32, 58], median 45 genomes [32, 58], and median 15 [15, 15] held [1]."
+        self.assertEqual(ci.parse_citations(b6_s), [1])
+        for tok in ("45", "32", "58", "45ms", "15"):
+            self.assertIn(tok, an.extract_numbers_with_context(b6_s))
+
+        # M1: Escaped `\$$x$` never triggers unbalanced_display_math or wipes intervening citations
+        esc_d = "## Results\n\nPara 1 costs \\$$x$ per run [1].\n\nPara 2 confirms prior work [2].\n\nPara 3 costs \\$$y$ per run [3].\n"
+        self.assertEqual(ci.find_unbalanced_markup(esc_d), [])
+        self.assertEqual(ci.parse_citations(esc_d), [1, 2, 3])
+
+        # M2: `skip_short` plurals (`CIs`) and dual singular/plural acronym definitions (`AUC`/`AUCs`, `SNPs`/`SNP`) do not false-flag
+        acr_m2 = (
+            "## Abstract\n\n"
+            "Area under the curve (AUC) and single-nucleotide polymorphisms (SNPs) had 95% CI.\n\n"
+            "## Results\n\n"
+            "Areas under the curve (AUCs), single-nucleotide polymorphism (SNP) calls, and confidence intervals (CIs) matched.\n"
+        )
+        self.assertEqual(ci.check_acronyms(acr_m2, acr_m2)["used_before_defined"], [])
+
+        # A-m1..m5 & B-m1: MD_REF_DEF_RE parity, `$50 for *$f(x) = [a, b)$*`, bisect span lookup speed, LaTeX `\le`/`\leq` PVAL_RE,
+        # `\``foo[1]` CommonMark escape, bare Greek math `$2 * alpha$`, and Pass 3 SURGICAL wording
+        ref_num = "## Results\n\n[1]: 0.95 held.\n"
+        self.assertEqual(ci.compute_density(ref_num)["body_sentences"], an.prose_metrics(ref_num, body_only=True)["sentences"])
+        self.assertEqual(ci.find_unbalanced_markup("Cost was $50 for *$f(x) = [a, b)$* and $50-$k$ and $2 * alpha$.\n"), [])
+        self.assertEqual(len(ci.PVAL_RE.findall(r"Both $P \le 0.05$ and $P_{\text{adj}} \leq 0.01$ and $P \ge 0.10$ held.")), 3)
+        self.assertEqual(ci.parse_citations(r"\``foo[1]` and ``bar\`` [2]."), [2])
+        self.assertIn("1", an.extract_numbers_with_context(r"\``foo[1]` and ``bar\`` [2]."))
+        t0 = time.monotonic()
+        many_spans = " ".join("`x`" for _ in range(5000)) + " " + " ".join("[1]" for _ in range(1000))
+        _ = an._strip_citations_preserving_intervals(many_spans)
+        self.assertLess(time.monotonic() - t0, 0.3)
+        rec_en = ci.preflight_recommendations(ci.check_hygiene("## Results\n\nResult – caveat – held.\n", "## Results\n\nResult – caveat – held.\n"), has_supp=True)
+        self.assertIn("scan body for structural tells on first polish", rec_en["pass3_humanizer"])
 
 
 if __name__ == "__main__":

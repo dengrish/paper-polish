@@ -105,7 +105,7 @@ Apply whenever companion defaults conflict:
 - **Number, claim & venue lock:** Preserve Pass-1 locked numbers, citations, and claims/caveats—never cut `Abstract`/`Results`/`Discussion` numbers or re-round sig figs in Pass 2 (`section-guidance.md` L60/L72, `summary-paragraph.md` Step 5); treat `summary-paragraph.md` move/budget findings and `section-guidance.md` structure gaps as **advisory notes**; override `humanizer` **Steps 2 & 4** (do not reorder/merge paragraphs or cut sentences if that drops claims or breaks citation/acronym order).
 
 ### Pass 2 — Scientific Clarity & Consistency (`sciwrite`)
-1. Read `sciwrite/SKILL.md`. If Step 0 flagged `FULL` solely for `>60w` sentences that Pass 1 cleared, narrow to **`SURGICAL`**. In `SURGICAL` mode, skip `references/section-guidance.md` and `references/summary-paragraph.md` unless Abstract/structure is flagged.
+1. Read `sciwrite/SKILL.md`. If Step 0 flagged `FULL` for `mean >36w` or `>60w` sentences that Pass 1 cleared, narrow to **`SURGICAL`**. In `SURGICAL` mode, skip `references/section-guidance.md` and `references/summary-paragraph.md` unless Abstract/structure is flagged.
 2. Apply `sciwrite` Passes 1–5 (plus Pass 6 if `summary-paragraph.md` loaded) under the Pass-1 number lock (`SURGICAL`: concrete defects, cross-doc consistency, and wording/transitions in Pass-1-edited paragraphs, `Abstract`, and `Discussion`).
 3. Fix Pass-5 factual/numeric bugs only when verified against raw source data/JSONs, and log each fix explicitly.
 
@@ -137,7 +137,7 @@ python3 "<paper_polish_dir>/scripts/check_integrity.py" --show-all \
 python3 "<scidedense_dir>/scripts/audit_numbers.py" --show-all --strict-conservation \
   --old "<run_tmp>/baseline_supp/01_<basename>" --new "<supp_path>" [--supp "<draft_path>"]
 ```
-- **Checks 1, 2 & 4 gates:** Must exit `0` (`0` `unaccounted`, and `0` unintended `partial_count_drops` in Check 4); a non-zero exit is allowed **only** when every `unaccounted`/mutated token is an explicitly logged, raw-data-verified, Layer-B-confirmed Pass-5 fix. If Pass 4 fixes a Pass-1 numeric defect (restoring over-trimmed baseline numbers or correcting a Pass-1 sign/unit/transcription/promotion error), patch **only** that clause into `pass1_draft.md`—never `cp "<draft_path>" "<run_tmp>/pass1_draft.md"`—and re-verify Checks 1 & 2.
+- **Checks 1, 2 & 4 gates:** Must exit `0` (`0` `unaccounted`, and `0` unintended `partial_count_drops` in Checks 1 & 4); a non-zero exit is allowed **only** when every `unaccounted`/mutated/partial-drop token is an explicitly logged, raw-data-verified, Layer-B-confirmed Pass-5 fix. If Pass 4 fixes a Pass-1 numeric defect (restoring over-trimmed baseline numbers or correcting a Pass-1 sign/unit/transcription/promotion error), patch **only** that clause into `pass1_draft.md`—never `cp "<draft_path>" "<run_tmp>/pass1_draft.md"`—and re-verify Checks 1 & 2.
 - **Check 3 boundary:** Hard `BLOCKER`s (`exit 1`) = dropped / newly unresolved citations, dropped body/narrative/full-file Fig/Supp cross-refs, newly missing Supplement targets vs. `--old-supp`, newly unbalanced structural delimiters (backticks, `$$`, `()`, `[]`) in draft or `--supp` (incl. confirmed table cells), and newly malformed GFM tables in draft or `--supp`. Advisory `WARNING`s (emphasis `*`/`**`, acronyms, citation/display-item order, uncited `REFERENCES.md` entries, mixed spelling, AI tells, em dashes, spaced en dashes ` – `, `>60w` sentences) go to Layer B.
 
 #### Layer B — Fresh-Context Adversarial Diff Review
@@ -152,7 +152,7 @@ Audit every changed paragraph on 7 points:
 4. **Relocation, panel & Focus-Plan accuracy:**
    - *Supplement & pointers:* Archived values match baseline with zero Supplement contradictions; exact Note/Table pointers (no duplicate identical pointers per paragraph or spurious pointers).
    - *Panel anchors:* Every baseline-cited panel letter (`a`, `b`, `c`...) defined in untouched Main/Extended Data Legends retains a coherent Main-Text anchor *(panels cited only at whole-figure level or in Methods at baseline need only keep their baseline anchor)*.
-   - *Focus mode (when active):* Matches approved plan; cross-section swaps preserve acronym first-definition order (flagging citation/Figure/Note order shifts); promoted values (`[in supp]`/`[from old supp]`/`(higher: ...)`) match Supplement context.
+   - *Focus mode (when active):* Matches approved plan; cross-section swaps preserve acronym first-definition order (flagging citation/Figure/Note order shifts); promoted values (`[in supp]`/`[from old supp]`/`(higher: ...)`) match Supplement context *(expected pre-rebind verifier anchor failures in approved Focus Plans do not fail Layer B)*.
 5. **Terminology & Layer A warnings:** Adjudicate flagged emphasis `*`/`**`, acronyms, order, mixed spelling, AI tells, partial drops, and rounding matches (watch for cross-section collisions); no domain distortion.
 6. **Cross-pass regressions:** No em dashes, spaced en dashes (` – `), AI staging, paren inflation, awkward seams, or `>60w` sentences.
 7. **Anti-churn:** No Rule-1 over-trimming, gratuitous lateral rewrites, or localized style drift *(approved Focus-mode qualitative takeaways for supporting analyses are not over-trimming)*.

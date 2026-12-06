@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import difflib
 import json
 import re
@@ -197,27 +198,40 @@ _XREF_AND_VERBS = (
     r"|mediate|mediates|predict|predicts|recover|recovers|retain|retains|preserve|preserves"
     r"|maintain|maintains|achieve|achieves"
 )
+_XREF_AND_PARTICIPLES = (
+    r"showing|confirming|revealing|demonstrating|indicating|suggesting|illustrating|summarizing|summarising"
+    r"|comparing|providing|presenting|containing|including|capturing|depicting|quantifying|listing|reporting"
+    r"|describing|spanning|covering|stratifying|detailing|highlighting|plotting|mapping|ranking|testing"
+    r"|tabulating|documenting|combining|integrating|separating|distinguishing|evaluating|assessing|examining"
+    r"|exploring|supporting|matching|linking|outlining|using|regarding|concerning"
+)
 _XREF_AND_FOLLOW_WORD = (
-    rf"(?:{_XREF_AND_VERBS}|and|or|is|are|was|were|have|has|had|do|does|did|can|could|may|might|will|would|should|must"
+    rf"(?:{_XREF_AND_VERBS}|{_XREF_AND_PARTICIPLES}|and|or|is|are|was|were|have|has|had|do|does|did|can|could|may|might|will|would|should|must"
     r"|that|which|where|when|while|whereas|respectively|separately|jointly|together|alone|also|still|further|specifically|collectively"
-    r"|in(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main|text|paper|manuscript|study)|Supplement|Methods)\b)"
-    r"|for(?=\s+(?:details|comparison|summary|overview|full|extended|additional|complete|all)\b)"
+    r"|across|below|above|before|after|via|as|both|versus|vs|throughout|beyond|without"
+    r"|in(?=\s+(?:the\s+(?:Supplement|Supplementary|Appendix|Methods|main|text|paper|manuscript|study)|Supplement|Supplementary|Appendix|Methods)\b)"
+    r"|for(?=\s+(?:details|comparison|summary|overview|full|extended|additional|complete|all|each|both|the)\b)"
     r"|of(?=\s+(?:our|this|these|the\s+(?:study|paper|manuscript|text|article|work|supplement|supplementary|appendix|main|present|current))\b)"
-    r"|from(?=\s+(?:our|this|the\s+(?:Supplement|Supplementary|Appendix|Methods|main|study|paper))\b))\b"
+    r"|from(?=\s+(?:our|this|the)\b))\b"
+)
+_XREF_AND_UNIT_GUARDED_PREP = (
+    r"(?<!\d[kMBghdmsLVKxX])[ \t]+(?:with|by|at|on|under|within|between|among|to|during)\b"
 )
 _XREF_AND_TITLE_WORD = (
     r"(?<!\d[kMBghdmsLVKxX])[ \t]+(?:Overview|Summary|Comparison|Analysis|Details|Legends?|Captions?|Results|Methods|Data|Notes?|Tables?|Figs?\.?|Figures?|Supplementary|Extended)\b"
 )
-_XREF_AND_PUNCT = r"(?:[,.;:\)\]\[\*_—–\"”'’?!]|$|\((?![\d±−\-+]|n\s*=))"
+_XREF_AND_PUNCT = r"(?:[,.;:\)\]\[\*_—–\"”'’?!]|$|\((?!\d+(?:\.\d+)?%\)))"
+_XREF_AND_PUNCT_STRICT = r"(?:[,.;:\)\]\[\*_—–\"”'’?!]|$|\((?![\d±−\-+]|n\s*=))"
 _XREF_AND_FOLLOW = (
     rf"(?=[ \t]*{_XREF_AND_PUNCT}"
     rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XREF_AND_PUNCT}|{_XREF_AND_FOLLOW_WORD}))"
     rf"|[ \t]+{_XREF_AND_FOLLOW_WORD}"
+    rf"|{_XREF_AND_UNIT_GUARDED_PREP}"
     rf"|{_XREF_AND_TITLE_WORD})"
 )
 _XREF_AND_PUNCT_ONLY = (
-    rf"(?=[ \t]*{_XREF_AND_PUNCT}"
-    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XREF_AND_PUNCT})))"
+    rf"(?=[ \t]*{_XREF_AND_PUNCT_STRICT}"
+    rf"|[ \t]*\r?\n(?=[ \t]*(?:\r?\n|$|{_XREF_AND_PUNCT_STRICT})))"
 )
 _XREF_PLURAL_TAIL = (
     rf"(?:(?:{_XWS_OPT},{_XWS_OPT}{_ANY_XREF_ITEM}{_XREF_COMMA_FOLLOW})+"
@@ -346,8 +360,11 @@ _MATH_BARE_FUNCS = frozenset({
     "sign", "sgn", "norm", "rank", "mean", "var", "cov", "std", "corr", "prob",
     "logit", "expit", "argmax", "argmin", "softmax", "sigmoid", "inf", "sup", "lim",
     "mod", "det", "dim", "deg", "gcd", "arg", "tr",
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota",
+    "kappa", "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "phi", "chi", "psi", "omega",
 })
 _UNESCAPED_DOLLAR2_RE = re.compile(r"(?<!\\)(?:\\\\)*\$\$")
+_DISPLAY_MATH_SPAN_RE = re.compile(r"(?<!\\)(?:\\\\)*\$\$[\s\S]+?(?<!\\)(?:\\\\)*\$\$")
 
 
 def _inline_code_spans(text: str) -> list[tuple[int, int]]:
@@ -400,7 +417,7 @@ def _inline_code_spans(text: str) -> list[tuple[int, int]]:
             rlen = j - i
             runs_by_len.setdefault(rlen, []).append((i, j))
             all_runs.append((i, j, rlen, escaped))
-            i = j
+            i = (i + 1) if (escaped and rlen >= 2) else j
             continue
         i += 1
     _flush_line()
@@ -457,7 +474,7 @@ def _code_and_math_spans(text: str) -> list[tuple[int, int]]:
             if buf[k] != "\n":
                 buf[k] = " "
     masked = "".join(buf)
-    for dm in re.finditer(r"\$\$[\s\S]+?\$\$", masked):
+    for dm in _DISPLAY_MATH_SPAN_RE.finditer(masked):
         spans.append((dm.start(), dm.end()))
         for k in range(dm.start(), dm.end()):
             if buf[k] != "\n":
@@ -488,7 +505,7 @@ def _code_and_math_spans(text: str) -> list[tuple[int, int]]:
                     and not inner[-1].isspace()
                     and _math_delims_balanced(inner)
                     and not (starts_digit and next_is_digit)
-                    and not (starts_digit and inner[-1] in "—–,;:/|")
+                    and not (starts_digit and inner[-1] in "—–,;:/|-*")
                     and not (starts_digit and _looks_like_currency_prose(inner))
                 ):
                     spans.append((i, j + 1))
@@ -503,18 +520,21 @@ def _code_and_math_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _strip_citations_preserving_intervals(text: str) -> str:
-    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping inline code, math brackets, `[0, 1]`, `[1,005]`, `[41,198]`, `[001]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
-    protected_spans = _code_and_math_spans(text)
+    """Strip numeric citation brackets `[1]`, `[1, 2]`, `[3–5]` without stripping inline code, math brackets, `[0, 1]`, `[1,005]`, `[41,198]`, `[1,200, 1,450]`, `[001]`, `[1–100]`, `[2020–2024]`, `CI/PI/CrI: [12, 18]`, `Median 45 ms [32, 58]`, or padded `[ 1 ]`."""
+    protected_spans = sorted(_code_and_math_spans(text))
+    span_starts = [s for s, _ in protected_spans]
 
     def repl(m: re.Match) -> str:
         pos = m.start()
-        for ds, de in protected_spans:
-            if ds <= pos < de:
-                return m.group(0)
+        idx = bisect_right(span_starts, pos) - 1
+        if idx >= 0 and pos < protected_spans[idx][1]:
+            return m.group(0)
         grp = m.group(1)
         if not grp or grp[0].isspace() or grp[-1].isspace():
             return m.group(0)
-        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", grp):
+        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", grp) or (
+            re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3})+(?!\d)", grp) and re.search(r",\s+|[–\-]", grp)
+        ):
             return m.group(0)
         parts = re.split(r"\s*,\s*", grp.strip())
         nums: list[int] = []
@@ -543,17 +563,23 @@ def _strip_citations_preserving_intervals(text: str) -> str:
         ):
             return m.group(0)
         if "," in grp or "–" in grp or "-" in grp:
-            if re.search(r"\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD|interval|range)\*{0,2}\s*[:=,]?\s*$", before, re.IGNORECASE):
-                return m.group(0)
-            if len(nums) == 2 and nums[0] < nums[1]:
+            if len(nums) == 2 and nums[0] <= nums[1]:
+                if re.search(
+                    r"(?:\b(?:CI|CIs|IQR|PI|CrI|HDI|HPD)\*{0,2}\s*[:=,]?"
+                    r"|(?:^|[(\[,;:]\s*)(?:interval|range)\*{0,2}\s*[:=,]?"
+                    r"|\b(?:interval|range)\*{0,2}\s*[:=])\s*$",
+                    before,
+                    re.IGNORECASE,
+                ):
+                    return m.group(0)
                 m_prev = re.search(
-                    r"(?<![A-Za-z0-9_])[*`]{0,2}(-?\d+(?:\.\d+)?)(%?)[*`]{0,2}(?:\s+[A-Za-zµ%°/]{1,6})?\s+$",
+                    r"(?<![A-Za-z0-9_])[*`]{0,2}(-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[A-Za-zµμ%°/]{1,6})?[*`]{0,2}(?:\s+[A-Za-zµμ%°/]{1,12})?\s+$",
                     before,
                 )
-                if m_prev and nums[0] <= float(m_prev.group(1)) <= nums[1]:
+                if m_prev and nums[0] <= float(m_prev.group(1).replace(",", "")) <= nums[1]:
                     pre_num = before[:m_prev.start()]
                     if re.search(
-                        r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD|interval|range)\*{0,2}(?:\s+[A-Za-z\-]+){0,3}\s*(?:[=:~]\s*)?$",
+                        r"\b(?:median|mean|average|IQR|CI|CIs|PI|CrI|HDI|HPD)\*{0,2}(?:\s+[A-Za-z\-]+){0,3}\s*(?:[=:~]\s*)?$",
                         pre_num,
                         re.IGNORECASE,
                     ):
@@ -569,8 +595,9 @@ def _normalize_dashes_for_numbers(text: str) -> str:
     t = re.sub(r"(?<=[eE])–(?=\d)", "-", t)
     # Range en-dash after digit, Unicode letter/unit (`Å`, `Ω`, `°`, `′`, `″`, `'`), or closing bracket/paren -> space
     t = re.sub(r"(?<=[^\W_])–|(?<=[%×°′″'\)\]])–", " ", t)
-    # Range en-dash / ASCII hyphen after closing inline markup (`**10**–20`, `*10*–20`, `` `10`–20 ``, `$10^{-5}$–10^{-3}`) -> space
-    t = re.sub(r"(?<=[\d%×°′″'ÅΩ\)\}])(\*{1,3}|`|\$)[–\-](?=\d|\.\d|\$|\*|`)", r"\1 ", t)
+    # Range en-dash / ASCII hyphen after closing inline markup (`**10**–20`, `**10 kb**–20 kb`, `` `10kb`–20kb ``, `<b>10</b>–20`, `$10^{-5}$–10^{-3}`) -> space
+    t = re.sub(r"(?:(?<=[^\W_])|(?<=[%×°′″'ÅΩ\)\}]))(\*{1,3}|`|\$)[–\-](?=\d|\.\d|\$|\*|`)", r"\1 ", t)
+    t = re.sub(r"(</(?:b|strong|i|em|code|span)>)[–\-](?=\d|\.\d)", r"\1 ", t, flags=re.IGNORECASE)
     # ASCII hyphen range after `%`, `×`, `°`, primes, `Å`, `Ω`, or closing paren/bracket (`10%-20%`, `10°-20°`, `10 Å-20 Å`, `5'-3'`, `(5%)-10%`) -> space
     t = re.sub(r"(?<=[%×°′″'ÅΩ\)\]])-(?=\d|\.\d)", " ", t)
     # Remaining en-dash immediately before a number (e.g. `(–0.05)`, `**–0.05**`, `= –0.05`) -> unary minus

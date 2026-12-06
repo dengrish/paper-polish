@@ -23,7 +23,7 @@ Methods, and Figure Legends for *Nature* / *Science* / *Cell* cadence with
 ## Modes: Standard vs. Focus (Story-First Section Refocusing)
 
 When invoked standalone, measure density first (via
-`../paper-polish/scripts/check_integrity.py --preflight --new "<draft_path>"` when available, or a
+`"<scidedense_dir>/../paper-polish/scripts/check_integrity.py" --preflight --show-all --new "<draft_path>" [--supp "<supp_path>" ...] [--refs "<refs_path>"]` when available, or a
 section count), show the metrics + recommendation, and prompt the user to choose
 before editing (skip only if they named `standard` or `focus` upfront):
 
@@ -77,6 +77,6 @@ Edit a paragraph only when it hits a trigger below (or exceeds a journal word ca
      --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" \
      --old-supp "<run_tmp>/baseline_supp/01_<basename>" --supp "<supp_path>"
    ```
-   *(Or `git:HEAD:...` on a clean git tree; pass `--old-supp /dev/null` for brand-new Supplements in both `audit_numbers.py` and `check_integrity.py`; repeat `--supp`/`--old-supp` for multiple files. When invoked standalone, also run `../paper-polish/scripts/check_integrity.py --show-all --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" ...` when available and any discovered `verify_*.py` before removing `SD_TMP`.)*
+   *(Or `git:HEAD:...` on a clean git tree; pass `--old-supp /dev/null` for brand-new Supplements in both `audit_numbers.py` and `check_integrity.py`; repeat `--supp`/`--old-supp` for multiple files. When invoked standalone, also run `"<scidedense_dir>/../paper-polish/scripts/check_integrity.py" --show-all --old "<run_tmp>/baseline_draft.md" --new "<draft_path>" [--old-supp "<run_tmp>/baseline_supp/01_<basename>" ...] [--supp "<supp_path>" ...] [--refs "<refs_path>"]` when available and any discovered `verify_*.py` before removing `SD_TMP`.)*
 5. **Close gaps & verify mutations.** Higher-precision Supplement matches (`−0.0089` vs. `−0.00891` under `Archived in supp (higher)`) and format equivalents (`100.0%` -> `100%`) match automatically. Restore or archive every remaining `unaccounted` token (including arithmetic duplicates absent from the Supplement) and real `partial_count_drops` until `--strict-conservation` exits `0`. Confirm `0` typos/sign/unit flips in `added_or_mutated` (in `focus` mode, `[in supp]`/`[from old supp]`/`(higher: ...)` tags are valid only for intentional Supplement promotions matching their printed `supp:` context snippets).
 6. **Report:** Chosen mode (`Standard` vs. `Focus`), main-text words, parentheticals, inline numbers/sentence & crowded subsections (`> 4.5`), unique numeric tokens, max sentence (`>60w`) before -> after, and conservation verdict (relocated, promoted/swapped if any, arithmetic duplicates, `0` unintended losses).
