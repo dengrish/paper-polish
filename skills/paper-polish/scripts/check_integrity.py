@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 CODE_FENCE_RE = re.compile(
-    r"^[ \t]*`{3,}[^`\n]*\r?\n.*?(?:^[ \t]*`{3,}[ \t]*\r?$|\Z)|^[ \t]*~{3,}[^\n]*\r?\n.*?(?:^[ \t]*~{3,}[ \t]*\r?$|\Z)",
+    r"^[ \t]*(`{3,})[^`\n]*\r?\n.*?(?:^[ \t]*\1`*[ \t]*\r?$|\Z)|^[ \t]*(~{3,})[^\n]*\r?\n.*?(?:^[ \t]*\2~*[ \t]*\r?$|\Z)",
     re.DOTALL | re.MULTILINE,
 )
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
@@ -351,16 +351,21 @@ def _clean_heading_text(raw: str) -> str:
 
 
 def _fence_toggle(s: str, fence_char: str | None) -> tuple[bool, str | None]:
-    """Track CommonMark ``` and ~~~ code fences; returns (is_fence_line, new_fence_char)."""
+    """Track CommonMark ``` and ~~~ code fences (matching >= opening length & empty closing line); returns (is_fence_line, new_fence_char)."""
     if fence_char is None:
         if s.startswith("```"):
-            if "`" in s.lstrip("`"):
+            rest = s.lstrip("`")
+            if "`" in rest:
                 return (False, None)
-            return (True, "```")
+            return (True, s[:len(s) - len(rest)])
         if s.startswith("~~~"):
-            return (True, None if s.count("~~~") >= 2 else "~~~")
+            rest = s.lstrip("~")
+            if "~~~" in rest:
+                return (True, None)
+            return (True, s[:len(s) - len(rest)])
         return (False, None)
-    if s.startswith(fence_char):
+    ch = fence_char[0]
+    if s.startswith(fence_char) and not s.lstrip(ch):
         return (True, None)
     return (False, fence_char)
 
@@ -553,8 +558,8 @@ def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int]
     """Validate and expand a numeric citation bracket group; return None for numeric intervals/dates/padded brackets."""
     if not grp or grp[0].isspace() or grp[-1].isspace():
         return None
-    if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", grp) or (
-        re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3})+(?!\d)", grp) and re.search(r",\s+|[–\-]", grp)
+    if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3}){1,6}", grp) or (
+        re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3}){1,6}(?!\d)", grp) and re.search(r",\s+|[–\-]", grp)
     ):
         return None
     parts = re.split(r"\s*,\s*", grp.strip())
@@ -563,7 +568,7 @@ def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int]
     for part in parts:
         rng = re.split(r"\s*[–\-]\s*", part)
         if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
-            if (len(rng[0]) > 1 and rng[0].startswith("0")) or (len(rng[1]) > 1 and rng[1].startswith("0")):
+            if len(rng[0]) > 4 or len(rng[1]) > 4 or (len(rng[0]) > 1 and rng[0].startswith("0")) or (len(rng[1]) > 1 and rng[1].startswith("0")):
                 return None
             a, b = int(rng[0]), int(rng[1])
             if not (0 < a <= b <= 500 and (b - a) <= 50):
@@ -571,7 +576,7 @@ def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int]
             expanded.extend(range(a, b + 1))
             endpoints.extend([a, b])
         elif len(rng) == 1 and rng[0].isdigit():
-            if len(rng[0]) > 1 and rng[0].startswith("0"):
+            if len(rng[0]) > 4 or (len(rng[0]) > 1 and rng[0].startswith("0")):
                 return None
             n = int(rng[0])
             if not (0 < n <= 500):
@@ -597,7 +602,7 @@ def _parse_valid_cite_group(grp: str, before: str, after: str = "") -> list[int]
             ):
                 return None
             m_prev = re.search(
-                r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)[\*_`$]{0,2}(-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[A-Za-zµμ%°/]{1,6})?[\*_`$]{0,2}(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?[\*_`$]{0,2}(?:\s+[A-Za-zµμ%°/]{1,12})?\s+$",
+                r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)[\*_`$]{0,2}(-?(?:[1-9]\d{0,2}(?:,\d{3}){1,6}|\d+)(?:\.\d+)?)(?:[A-Za-zµμ%°/]{1,6})?[\*_`$]{0,2}(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?[\*_`$]{0,2}(?:\s+[A-Za-zµμ%°/]{1,12})?\s+$",
                 before,
             )
             if m_prev and endpoints[0] <= float(m_prev.group(1).replace(",", "")) <= endpoints[1]:
@@ -689,14 +694,14 @@ def is_structural_paren(inner: str) -> bool:
 _INLINE_ASCII_SUB_BEFORE_SUP_RE = re.compile(
     r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z]\}))_(?:\{(?:[^{}\n]|\{[^{}\n]*\})+\}|[A-Za-z0-9]+)(?=\^)"
 )
-_INLINE_SYMBOL_SUP_RE = re.compile(r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z][\}_])|(?<=[A-Za-z]__))\^\{?(?:[−\-–+]?\d+|\d+[−\-–+])\}?")
+_INLINE_SYMBOL_SUP_RE = re.compile(r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z][\}_])|(?<=[A-Za-z]__))\^(?:\{(?:[−\-–+]?\d+|\d+[−\-–+])\}|\d+[−\-–+]|[−\-–+]?\d+)")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)|(?<=\d[×xX]))10<sup>\s*([−\-–+]?\d+)\s*</sup>", re.IGNORECASE)
 _HTML_SYMBOL_SUP_RE = re.compile(
     r"((?:[A-Za-zα-ωΑ-Ω\*]|[A-Za-z]_{1,2}|</(?:i|em|b|strong)>))<sup>\s*(?:[−\-–+]?\d+|\d+[−\-–+])\s*</sup>",
     re.IGNORECASE,
 )
 _HTML_SUB_SPAN_RE = re.compile(r"<sub>(?:(?!</?sub\b)[^\n])*?</sub>", re.IGNORECASE)
-_INLINE_INT_PART = r"(?:[1-9]\d{0,2}(?:,\d{3})+(?!,\d{3}(?!\d))|0\d+(?!,\d{3}(?!\d))|0|\d{4,}|[1-9]\d{0,2}(?!,\d{3}(?!\d)))"
+_INLINE_INT_PART = r"(?:[1-9]\d{0,2}(?:,\d{3}){1,6}(?!,\d{3}(?!\d))|0\d+(?!,\d{3}(?!\d))|0|\d{4,}|[1-9]\d{0,2}(?!,\d{3}(?!\d)))"
 _INLINE_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9.])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)(?:"
     r"10(?:\^\{?[−\-–+]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
@@ -919,9 +924,11 @@ def check_citations(old_text: str, new_text: str, refs_text: str | None) -> dict
         for ln in refs_clean.splitlines():
             m = re.match(r"^\s*(?:[-*]\s+)?(?:\*{0,2})(?:\[(\d+)\]\.?|(\d+)(?:\\\.|[.)]))(?:\*{0,2})\s+\S", ln)
             if m:
-                rid = int(m.group(1) or m.group(2))
-                if 1 <= rid <= 500:
-                    ref_ids.add(rid)
+                rid_s = m.group(1) or m.group(2)
+                if len(rid_s) <= 4:
+                    rid = int(rid_s)
+                    if 1 <= rid <= 500:
+                        ref_ids.add(rid)
         if ref_ids:
             uncited_refs = sorted(ref_ids - new_seen)
             old_unresolved = sorted(old_seen - ref_ids)
@@ -980,7 +987,7 @@ def _expand_xref_spec_ordered(prefix: str, nums_spec: str) -> list[tuple[str, in
         if len(rng) == 2:
             a_m = re.match(r"^(S?)(\d+)", rng[0])
             b_m = re.match(r"^(S?)(\d+)", rng[1])
-            if a_m and b_m:
+            if a_m and b_m and len(a_m.group(2)) <= 9 and len(b_m.group(2)) <= 9:
                 s_flag = a_m.group(1) or b_m.group(1) or sticky_s
                 if a_m.group(1) or b_m.group(1):
                     sticky_s = "S"
@@ -994,7 +1001,7 @@ def _expand_xref_spec_ordered(prefix: str, nums_spec: str) -> list[tuple[str, in
                         items.append(norm_pair(prefix, s_flag, b))
                     continue
         num_m = re.match(r"^(S?)(\d+)", part)
-        if num_m:
+        if num_m and len(num_m.group(2)) <= 9:
             s_flag = num_m.group(1) or sticky_s
             if num_m.group(1):
                 sticky_s = "S"
@@ -1022,8 +1029,10 @@ def _extract_ordered_xrefs_from_text(clean_text: str) -> dict[str, list[int]]:
         occupied.append((m.start(), m.end()))
         pref, spec = _xref_match_parts(m)
         matches.append((m.start(), canonical_xref_prefix(pref), spec))
+    occ_starts = [s for s, _ in occupied]
     for m in XREF_SINGULAR_RE.finditer(clean):
-        if any(s <= m.start() < e for s, e in occupied):
+        idx = bisect_right(occ_starts, m.start()) - 1
+        if idx >= 0 and m.start() < occupied[idx][1]:
             continue
         pref, spec = _xref_match_parts(m)
         matches.append((m.start(), canonical_xref_prefix(pref), spec))
@@ -1127,8 +1136,10 @@ def extract_xref_bases(text: str, strip_inline_code: bool = True) -> set[str]:
             occupied.append((m.start(), m.end()))
             pref, spec = _xref_match_parts(m)
             _add_xref_spec(bases, canonical_xref_prefix(pref), spec)
+        occ_starts = [s for s, _ in occupied]
         for m in XREF_SINGULAR_RE.finditer(chunk):
-            if any(s <= m.start() < e for s, e in occupied):
+            idx = bisect_right(occ_starts, m.start()) - 1
+            if idx >= 0 and m.start() < occupied[idx][1]:
                 continue
             pref, spec = _xref_match_parts(m)
             _add_xref_spec(bases, canonical_xref_prefix(pref), spec)
@@ -1626,7 +1637,7 @@ def _strip_non_markup_stars(text_s: str) -> str:
 
 
 _CURRENCY_AT_RE = re.compile(
-    r"\$(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
+    r"\$(?:[1-9]\d{0,2}(?:,\d{3}){1,6}|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
     r"(?=[\s,.;:)\]\–\-—/\*+?!\"”'’]|$)"
 )
 _CURRENCY_PREV_OK_RE = re.compile(r"(?:^|[\s(\[—–\-+/≈~\"“'‘\*:<>≤≥]|(?:US|USD|CA|CAD|AU|AUD|NZ|HK|SG))$")
@@ -1882,14 +1893,19 @@ def _check_markup_issues_in_span(span: str) -> list[str]:
     if _UNESCAPED_DOLLAR2_RE.search(no_math):
         found.append("unbalanced_display_math")
     no_math = _strip_inline_math_and_currency(no_math)
-    _ep_unit = r"(?:%|\s?(?:[kKMB]|bp|kb|Mb|Gb|aa|nt|min|hrs?|k?Da|[kcdmunpfµμ]?[gLlmMsV]|[kcdmunpfµμ]?mol)(?:/[A-Za-zµμ]{1,4})?)"
+    no_math_iv = _HTML_TEN_SUP_RE.sub(lambda m: "10^" + m.group(1).replace("–", "-"), no_math)
+    _ep_unit = (
+        r"(?:%|°[CF]|\s?(?:%|pp|PFU|CFU|rpm|IU|min|hrs?|days?|wks?|yrs?|k?Da|[kMG]?Hz|[kMG]?Pa"
+        r"|kb|Mb|Gb|bp|nt|aa|[kcdmunpfµμ]?mol|[kcdmunpfµμ][gLlmMsV]|[kMGT]B|[gLmMsVhKd]|°[CF]|[kKMB])"
+        r"(?:/[A-Za-zµμ]{1,5})?)"
+    )
     _ep_num = (
         r"(?:10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
-        r"|(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)|[eE][-+]?\d+)?)"
+        r"|(?:\d+(?:,\d{3}){0,6}(?:\.\d+)?|\.\d+)(?:\s*[×xX]\s*10(?:\^\{?[-+−–]?\d+\}?|[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+)|[eE][-+]?\d+)?)"
         rf"{_ep_unit}?"
     )
     _ep = rf"(?:[-+−–]?{_ep_num}|[-+−–]?math{_ep_unit}?|[-+−–]?(?:∞|inf|Inf|INF))"
-    no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math)
+    no_intervals = re.sub(rf"\[{_ep},\s*{_ep}\)", " ", no_math_iv)
     no_intervals = re.sub(rf"\({_ep},\s*{_ep}\]", " ", no_intervals)
     if no_intervals.count("(") != no_intervals.count(")"):
         found.append(f"unbalanced_parens ({no_intervals.count('(')} vs {no_intervals.count(')')})")

@@ -2856,6 +2856,87 @@ class TestCheckIntegrity(unittest.TestCase):
             {"10%", "20%", "3", "5", "-10.0%", "-2.5%"},
         )
 
+    def test_v194_round10_fixes_and_edge_cases(self):
+        import time
+
+        # B1: Distributed `-fold` chain stays O(N) on long adversarial failing and matching chains
+        t0 = time.monotonic()
+        _ = an.preprocess_for_numbers("1-, " * 4000 + "and 2-foo")
+        _ = an.preprocess_for_numbers("1-, " * 4000 + "and 2-fold")
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(
+            set(an.extract_numbers_with_context("Gains were 2.3-, 3.4-, and 4.5-fold (10³- to 10⁴-fold).").keys()),
+            {"2.3x", "3.4x", "4.5x", "1e3x", "1e4x"},
+        )
+
+        # B2 & B3: Half-open interval regex, SCI_RE, _INLINE_NUM_RE, and _CURRENCY_RE stay O(N) on long comma chains
+        t1 = time.monotonic()
+        _ = ci._check_markup_issues_in_span("[1" + ",111" * 3000 + ", x)")
+        _ = list(an.SCI_RE.finditer("1" + ",111" * 5000 + "a"))
+        _ = list(ci._INLINE_NUM_RE.finditer("1" + ",111" * 5000 + "th"))
+        _ = ci._strip_inline_math_and_currency("$1" + ",111" * 3000 + "a")
+        self.assertLess(time.monotonic() - t1, 0.5)
+
+        # B4: Valid scientific half-open intervals with SI/lab units and HTML superscripts must not hard-block
+        b4_doc = (
+            "## Results\n\n"
+            "Bins covered [0, 24 h), [0, 100 °C), [0, 10^5 PFU/mL), [0, 100 Hz), "
+            "[0, 100 kPa), [0, 1000 rpm), [0, 50 MB), [0, 7 d), and [10<sup>-6</sup>, 10<sup>-3</sup>).\n"
+        )
+        self.assertEqual(ci.find_unbalanced_markup(b4_doc), [])
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            o4, n4 = td / "o4.md", td / "n4.md"
+            o4.write_text("## Results\n\nBins covered 0 to 24 h.\n")
+            n4.write_text(b4_doc)
+            r4 = subprocess.run([sys.executable, str(INTEG_SCRIPT), "--old", str(o4), "--new", str(n4)], text=True, capture_output=True)
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+
+        # B5: ASCII `--` ranges with attached units, negative exponents, leading dots, and bold/math wrappers never negate right bound
+        for expr, exp in [
+            ("10%--20%", {"10%", "20%"}),
+            ("10kb--20kb", {"10kb", "20kb"}),
+            ("10^-5--10^-3", {"1e-5", "1e-3"}),
+            ("1e-5--1e-3", {"1e-5", "1e-3"}),
+            ("$10^{-5}--10^{-3}$", {"1e-5", "1e-3"}),
+            ("1.5×10^-3--2.5×10^-3", {"1.5e-3", "2.5e-3"}),
+            ("10×--20×", {"10x", "20x"}),
+            (".1--.5%", {"0.1%", "0.5%"}),
+            ("**10**--20%", {"10", "20%"}),
+            ("-10.0--2.5%", {"-10.0%", "-2.5%"}),
+            ("-5--2", {"-5", "-2"}),
+        ]:
+            self.assertEqual(set(an.extract_numbers_with_context(expr).keys()), exp, msg=expr)
+
+        # M1: `%` immediately outside closing math/emphasis (`$45.2$%`, `**45.2**%`, `_45.2_%`, `$10–20$%`, `*10*–*20*%`) stays attached
+        self.assertEqual(set(an.extract_numbers_with_context("$45.2$%, **31.4**%, _12.8_%, <b>9.5</b>%, $10–20$%, *30*–*40*%.").keys()), {"45.2%", "31.4%", "12.8%", "9.5%", "10%", "20%", "30%", "40%"})
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            om, nm = td / "om.md", td / "nm.md"
+            om.write_text("## Results\n\nAccuracy reached $45.2$% across *10*–*20*%.\n")
+            nm.write_text("## Results\n\nAccuracy reached 45.2% across 10–20%.\n")
+            rm = subprocess.run([sys.executable, str(AUDIT_SCRIPT), "--strict-no-add", "--old", str(om), "--new", str(nm)], text=True, capture_output=True)
+            self.assertEqual(rm.returncode, 0, rm.stdout + rm.stderr)
+
+        # Minors #1, #2, #4, #5, #7: `[1[2]]` parity, >4300-digit int safety, `$O^{2–}$` en-dash charge, 4-backtick outer fence, bisect xref overlap
+        nested_b = "## Results\n\nNested bracket [1[2]] held.\n"
+        self.assertEqual(ci.compute_density(nested_b)["body_words"], an.prose_metrics(nested_b, body_only=True)["words"])
+
+        huge_d = "9" * 5000
+        huge_doc = f"## Results\n\nHuge [{huge_d}] Fig. {huge_d} 10^{huge_d}.\n"
+        self.assertEqual(ci.parse_citations(huge_doc), [])
+        self.assertEqual(ci.extract_xref_bases(huge_doc), set())
+        _ = an.extract_numbers_with_context(huge_doc)
+
+        self.assertEqual(set(an.extract_numbers_with_context("Ion $O^{2–}$ reached 0.85.").keys()), {"0.85"})
+        self.assertEqual(an.preprocess_for_numbers("Ion $O^{2–}$ reached 0.85.").strip(), "Ion $O$ reached 0.85.")
+        self.assertEqual(ci._count_inline_numbers("Ion $O^{2–}$ reached 0.85."), 1)
+
+        fence4 = "````markdown\n```python\nx = 999\n```\n````\n\nReal 42.5% [1].\n"
+        self.assertEqual(ci.parse_citations(fence4), [1])
+        self.assertEqual(set(an.extract_numbers_with_context(fence4).keys()), {"42.5%"})
+        self.assertEqual(len(ci.iter_paragraphs(fence4)), len(an.iter_paragraphs(fence4)))
+
 
 if __name__ == "__main__":
     unittest.main()

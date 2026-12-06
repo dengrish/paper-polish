@@ -39,7 +39,7 @@ SYMBOL_SUP_UNICODE_RE = re.compile(r"(?<=[A-Za-zα-ωΑ-Ω\*_])[⁻⁺]?[⁰¹²
 _ASCII_SUB_BEFORE_SUP_RE = re.compile(
     r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z]\}))_(?:\{(?:[^{}\n]|\{[^{}\n]*\})+\}|[A-Za-z0-9]+)(?=\^)"
 )
-SYMBOL_SUP_ASCII_RE = re.compile(r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z][\}_])|(?<=[A-Za-z]__))\^\{?(?:[-+]?\d+|\d+[-+])\}?")
+SYMBOL_SUP_ASCII_RE = re.compile(r"(?:(?<=[A-Za-zα-ωΑ-Ω\*])|(?<=[A-Za-z][\}_])|(?<=[A-Za-z]__))\^(?:\{(?:[-+–]?\d+|\d+[-+–])\}|\d+[-+–]|[-+–]?\d+)")
 _HTML_TEN_SUP_RE = re.compile(r"(?:(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)|(?<=\d[×xX]))10<sup>\s*([-+–]?\d+)\s*</sup>", re.IGNORECASE)
 _HTML_SYMBOL_SUP_RE = re.compile(
     r"((?:[A-Za-zα-ωΑ-Ω\*]|[A-Za-z]_{1,2}|</(?:i|em|b|strong)>))<sup>\s*(?:[-+–]?\d+|\d+[-+–])\s*</sup>",
@@ -61,7 +61,7 @@ _UNIT_ALT = rf"(?:{_SIMPLE_UNIT}(?:/{_DENOM_UNIT})?)"
 # Matches standalone numeric literals including bare 10^b, a×10^b, aeb, leading-dot decimals (.05, -.12),
 # percentages, fold-changes, and SI/magnitude/bio unit suffixes (302k, 3.49M, 10kb, 50kDa, 10.5mM, 100ng/mL, 10ng/ml, 10µl, 24.9pp, 25X, 10^8PFU/mL, 10,000rpm).
 # Lookahead prevents decimal/comma/exponent truncation on unlisted units while allowing `10.` at sentence end.
-_SCI_INT_PART = r"(?:[1-9]\d{0,2}(?:,\d{3})+(?!,\d{3}(?!\d))|0\d+(?!,\d{3}(?!\d))|0|\d{4,}|[1-9]\d{0,2}(?!,\d{3}(?!\d)))"
+_SCI_INT_PART = r"(?:[1-9]\d{0,2}(?:,\d{3}){1,6}(?!,\d{3}(?!\d))|0\d+(?!,\d{3}(?!\d))|0|\d{4,}|[1-9]\d{0,2}(?!,\d{3}(?!\d)))"
 SCI_RE = re.compile(
     r"(?<![A-Za-z0-9.])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)"
     r"(?:"
@@ -78,7 +78,7 @@ UNIT_SUFFIX_RE = re.compile(
 CITATION_BRACKET_RE = re.compile(r"\[(\s*\d+(?:\s*[,–\-]\s*\d+)*\s*)\](?!\()")
 LATEX_CITE_RE = re.compile(r"\\cite[a-z]*\{[^}]*\}")
 CODE_FENCE_RE = re.compile(
-    r"^[ \t]*`{3,}[^`\n]*\r?\n.*?(?:^[ \t]*`{3,}[ \t]*\r?$|\Z)|^[ \t]*~{3,}[^\n]*\r?\n.*?(?:^[ \t]*~{3,}[ \t]*\r?$|\Z)",
+    r"^[ \t]*(`{3,})[^`\n]*\r?\n.*?(?:^[ \t]*\1`*[ \t]*\r?$|\Z)|^[ \t]*(~{3,})[^\n]*\r?\n.*?(?:^[ \t]*\2~*[ \t]*\r?$|\Z)",
     re.DOTALL | re.MULTILINE,
 )
 YAML_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -340,16 +340,21 @@ def _clean_heading_text(raw: str) -> str:
 
 
 def _fence_toggle(s: str, fence_char: str | None) -> tuple[bool, str | None]:
-    """Track CommonMark ``` and ~~~ code fences; returns (is_fence_line, new_fence_char)."""
+    """Track CommonMark ``` and ~~~ code fences (matching >= opening length & empty closing line); returns (is_fence_line, new_fence_char)."""
     if fence_char is None:
         if s.startswith("```"):
-            if "`" in s.lstrip("`"):
+            rest = s.lstrip("`")
+            if "`" in rest:
                 return (False, None)
-            return (True, "```")
+            return (True, s[:len(s) - len(rest)])
         if s.startswith("~~~"):
-            return (True, None if s.count("~~~") >= 2 else "~~~")
+            rest = s.lstrip("~")
+            if "~~~" in rest:
+                return (True, None)
+            return (True, s[:len(s) - len(rest)])
         return (False, None)
-    if s.startswith(fence_char):
+    ch = fence_char[0]
+    if s.startswith(fence_char) and not s.lstrip(ch):
         return (True, None)
     return (False, fence_char)
 
@@ -382,7 +387,7 @@ def strip_references_section(text: str) -> str:
 
 
 _CURRENCY_AT_RE = re.compile(
-    r"\$(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
+    r"\$(?:[1-9]\d{0,2}(?:,\d{3}){1,6}|\d+)(?:\.\d+)?(?!(?:\.\d|,\d{3}|\d))(?:[kKMBT])?"
     r"(?=[\s,.;:)\]\–\-—/\*+?!\"”'’]|$)"
 )
 _CURRENCY_PREV_OK_RE = re.compile(r"(?:^|[\s(\[—–\-+/≈~\"“'‘\*:<>≤≥]|(?:US|USD|CA|CAD|AU|AUD|NZ|HK|SG))$")
@@ -575,8 +580,8 @@ def _strip_citations_preserving_intervals(text: str) -> str:
         grp = m.group(1)
         if not grp or grp[0].isspace() or grp[-1].isspace():
             return m.group(0)
-        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", grp) or (
-            re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3})+(?!\d)", grp) and re.search(r",\s+|[–\-]", grp)
+        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3}){1,6}", grp) or (
+            re.search(r"(?<!\d)[1-9]\d{0,2}(?:,\d{3}){1,6}(?!\d)", grp) and re.search(r",\s+|[–\-]", grp)
         ):
             return m.group(0)
         parts = re.split(r"\s*,\s*", grp.strip())
@@ -584,14 +589,14 @@ def _strip_citations_preserving_intervals(text: str) -> str:
         for part in parts:
             rng = re.split(r"\s*[–\-]\s*", part)
             if len(rng) == 2 and rng[0].isdigit() and rng[1].isdigit():
-                if (len(rng[0]) > 1 and rng[0].startswith("0")) or (len(rng[1]) > 1 and rng[1].startswith("0")):
+                if len(rng[0]) > 4 or len(rng[1]) > 4 or (len(rng[0]) > 1 and rng[0].startswith("0")) or (len(rng[1]) > 1 and rng[1].startswith("0")):
                     return m.group(0)
                 a, b = int(rng[0]), int(rng[1])
                 if not (0 < a <= b <= 500 and (b - a) <= 50):
                     return m.group(0)
                 nums.extend([a, b])
             elif len(rng) == 1 and rng[0].isdigit():
-                if len(rng[0]) > 1 and rng[0].startswith("0"):
+                if len(rng[0]) > 4 or (len(rng[0]) > 1 and rng[0].startswith("0")):
                     return m.group(0)
                 n = int(rng[0])
                 if not (0 < n <= 500):
@@ -618,7 +623,7 @@ def _strip_citations_preserving_intervals(text: str) -> str:
                 ):
                     return m.group(0)
                 m_prev = re.search(
-                    r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)[\*_`$]{0,2}(-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[A-Za-zµμ%°/]{1,6})?[\*_`$]{0,2}(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?[\*_`$]{0,2}(?:\s+[A-Za-zµμ%°/]{1,12})?\s+$",
+                    r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)[\*_`$]{0,2}(-?(?:[1-9]\d{0,2}(?:,\d{3}){1,6}|\d+)(?:\.\d+)?)(?:[A-Za-zµμ%°/]{1,6})?[\*_`$]{0,2}(?:\s*(?:±|\\pm)\s*\d+(?:\.\d+)?)?[\*_`$]{0,2}(?:\s+[A-Za-zµμ%°/]{1,12})?\s+$",
                     before,
                 )
                 if m_prev and nums[0] <= float(m_prev.group(1).replace(",", "")) <= nums[1]:
@@ -677,9 +682,16 @@ def _mask_display_xrefs(text: str) -> str:
     return "".join(out)
 
 
-_UNSIGNED_NUM = r"(?:(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+_UNSIGNED_NUM = r"(?:(?:[1-9]\d{0,2}(?:,\d{3}){1,6}|\d+)(?:\.\d+)?|\.\d+)"
 _SCI_NUM_UNSIGNED = rf"(?:10\^[-+]?\d+|{_UNSIGNED_NUM}(?:\s*[×xX]\s*10\^[-+]?\d+|[eE][-+]?\d+)?)"
 _SCI_NUM_SIGNED = rf"(?:[-+])?{_SCI_NUM_UNSIGNED}"
+_DIST_FOLD_CHAIN_RE = re.compile(
+    rf"(?<![A-Za-z0-9.\^])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)"
+    rf"{_SCI_NUM_SIGNED}-(?:,\s*{_SCI_NUM_SIGNED}-){{0,12}}(?:,\s*|\s+)(?:and|or|to)\s+{_SCI_NUM_SIGNED}-fold"
+    r"(?![A-Za-z0-9]|_{1,2}[A-Za-z0-9]|-[A-Za-z])",
+    re.IGNORECASE,
+)
+_DIST_FOLD_ITEM_RE = re.compile(rf"({_SCI_NUM_SIGNED})-(?=(?:,|\s+(?:and|or|to)\b))", re.IGNORECASE)
 # Unspaced ASCII hyphen ranges propagate unambiguous units (avoiding algebraic `1-2x`, `10-3m`).
 _HYPHEN_SAFE_SIMPLE_UNIT = (
     r"(?:%|pp|PFU|CFU|rpm|IU|min|hrs?|k?Da|[kMG]?Hz|[kMG]?Pa|kb|Mb|Gb|bp|nt|aa|[munpfµ]?mol|[kcdmunpfµ][gLlmMsV]|[kMGT]B|×)"
@@ -715,9 +727,13 @@ def _propagate_range_units(text: str) -> str:
             return m.group(0)
         return f"{m.group(1)}{m.group(3)} {m.group(2)}{m.group(3)}"
 
-    # Convert ASCII double-hyphen en-dash ranges between positive numbers (`10--20%`, `10--20`)
-    # without touching negative-to-negative ranges (`-10.0--2.5%`).
-    t = re.sub(r"(?<![-\d.])(\d+(?:\.\d+)?)--(?=\d)", r"\1–", text)
+    # Convert ASCII double-hyphen en-dash ranges between positive numbers (`10--20%`, `10%--20%`, `10^-5--10^-3`, `.1--.5%`, `**10**--20`)
+    # without touching negative-to-negative ranges (`-10.0--2.5%`, `-5--2`).
+    t = re.sub(
+        rf"(?<![-\d.A-Za-z])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)({_SCI_NUM_UNSIGNED}{_UNIT_ALT}?(?:\*{{1,3}}|_{{1,3}}|`|\$)?)--(?=\d|\.\d)",
+        r"\1–",
+        text,
+    )
     t = _RANGE_FOLD_ENDASH_RE.sub(_sub_fold, t)
     t = _RANGE_FOLD_HYPHEN_RE.sub(_sub_fold, t)
     t = _RANGE_UNIT_ENDASH_RE.sub(_sub_unit, t)
@@ -750,15 +766,17 @@ def preprocess_for_numbers(text: str) -> str:
     t = SYMBOL_SUP_ASCII_RE.sub("", t)
     t = LATEX_TEN_EXP_RE.sub(r"10^\1", t)
     t = TEN_UNICODE_EXP_RE.sub(lambda m: "10^" + m.group(1).translate(SUP_EXP_TRANS), t)
+    # Keep `%` attached to numerals when placed immediately outside closing math/emphasis (`$45.2$%`, `**45.2**%`, `$10–20$%`, `*10*–*20*%`)
+    t = re.sub(r"(?<=\d)(\$|\*{1,3}|_{1,3}|</(?:b|strong|i|em)>)%", r"%\1", t)
+    t = re.sub(
+        rf"(?<![A-Za-z0-9.\^])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)({_SCI_NUM_SIGNED})(\$|\*{{1,3}}|_{{1,3}})\s*[–\-]\s*\2({_SCI_NUM_SIGNED})%",
+        r"\1%\2–\2\3%",
+        t,
+    )
     t = _propagate_range_units(t)
     # Normalize hyphenated `-fold` (including 2- and 3+-element distributed `2.3-, 3.4-, and 4.5-fold`, `10³- and 10⁴-fold`, and `3.4-fold-8.6-fold`)
-    # BEFORE dash splitting while leaving spaced `10 fold-dark` untouched.
-    t = re.sub(
-        rf"(?<![A-Za-z0-9.\^])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)({_SCI_NUM_SIGNED})-(?=(?:,\s*{_SCI_NUM_SIGNED}-)*(?:,\s*|\s+)(?:and|or|to)\s+{_SCI_NUM_SIGNED}-fold(?![A-Za-z0-9]|_{1,2}[A-Za-z0-9]|-[A-Za-z]))",
-        r"\1×",
-        t,
-        flags=re.IGNORECASE,
-    )
+    # BEFORE dash splitting while leaving spaced `10 fold-dark` untouched (single bounded match to prevent O(N²) lookahead backtracking).
+    t = _DIST_FOLD_CHAIN_RE.sub(lambda m: _DIST_FOLD_ITEM_RE.sub(r"\1×", m.group(0)), t)
     t = re.sub(r"(?<=\d)-fold(?![A-Za-z0-9]|_{1,2}[A-Za-z0-9]|-[A-Za-z])", "×", t, flags=re.IGNORECASE)
     t = _normalize_dashes_for_numbers(t)
     # Split grid dimensions like `3x3`, `3.5x3.5`, `3X3`, `10×10` without splitting scientific notation `5.4×10^-3`
@@ -779,6 +797,8 @@ def normalize_token(tok: str) -> str:
         t = "-0." + t[2:]
     m_bare = re.fullmatch(rf"(-?)10\^([-+]?\d+)({_UNIT_ALT}?)", t)
     if m_bare:
+        if len(m_bare.group(2)) > 10:
+            return t
         sign, exp, unit = m_bare.group(1), int(m_bare.group(2)), m_bare.group(3)
         unit = re.sub(r"^[×X](?=/|$)", "x", unit)
         return f"{sign}1e{exp}{unit}"
@@ -1235,7 +1255,7 @@ def prose_metrics(text: str, body_only: bool = False) -> dict:
     content_parens = 0
     sent_lens: list[int] = []
     for para in paras:
-        clean_p = _strip_citations_preserving_intervals(strip_urls_and_links(para))
+        clean_p = strip_urls_and_links(para)
         for s in split_sentences(clean_p):
             w = count_words(s)
             if w == 0:
